@@ -3,6 +3,8 @@ import type { BotSource } from "./shared";
 import type { SourceRow } from "./source";
 
 const MAX_VALUE_LENGTH = 200;
+/** Dữ liệu dài hơn mức này được phép xuống dòng, để một cột không chiếm hết bảng */
+const MAX_COLUMN_CHARS = 30;
 /** Teams giới hạn khoảng 28 KB mỗi tin; chừa lại một phần cho an toàn */
 const MAX_CARD_BYTES = 24 * 1024;
 
@@ -12,19 +14,33 @@ function formatValue(value: unknown): string {
     // BIT(1) được mysql2 trả về dạng Buffer 1 byte
     return value.length === 1 ? String(value[0]) : "[dữ liệu nhị phân]";
   }
-  const text = typeof value === "object" ? JSON.stringify(value) : String(value);
-  return text.length > MAX_VALUE_LENGTH ? text.slice(0, MAX_VALUE_LENGTH) + "…" : text;
+  const raw = typeof value === "object" ? JSON.stringify(value) : String(value);
+  // Ngày giờ: bỏ phần lẻ của giây cho gọn (2026-12-25 08:10:02.000000 → 2026-12-25 08:10:02)
+  const text = raw.replace(/^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\.\d+$/, "$1");
+  if (text.length > MAX_VALUE_LENGTH) return text.slice(0, MAX_VALUE_LENGTH) + "…";
+  // Giá trị ngắn: dùng khoảng trắng không ngắt dòng để nằm trọn trên 1 hàng
+  return text.length <= MAX_COLUMN_CHARS ? text.replace(/ /g, "\u00a0") : text;
 }
 
+/**
+ * Tiêu đề luôn 1 hàng (wrap: false). Dữ liệu vẫn để wrap: true vì nếu cột quá chật,
+ * Teams sẽ xuống dòng thay vì cắt mất nội dung.
+ */
 function tableRow(values: string[], isHeader = false) {
   return {
     type: "TableRow",
     ...(isHeader && { style: "accent" }),
     cells: values.map((text) => ({
       type: "TableCell",
-      items: [{ type: "TextBlock", text, wrap: true, ...(isHeader && { weight: "Bolder" }) }],
+      items: [{ type: "TextBlock", text, size: "Small", wrap: !isHeader, ...(isHeader && { weight: "Bolder" }) }],
     })),
   };
+}
+
+/** Tỉ lệ độ rộng: đủ chỗ cho tiêu đề (chữ đậm nên rộng hơn) và dữ liệu, cộng thêm lề của ô */
+function columnWidth(name: string, values: string[]) {
+  const longestValue = Math.min(Math.max(0, ...values.map((v) => v.length)), MAX_COLUMN_CHARS);
+  return Math.ceil(Math.max(name.length * 1.2, longestValue)) + 3;
 }
 
 /** Bảng: hàng đầu là tên cột, mỗi bản ghi 1 hàng */
@@ -34,10 +50,7 @@ function buildTable(columns: string[], rows: SourceRow[]) {
     type: "Table",
     firstRowAsHeaders: true,
     showGridLines: true,
-    // Độ rộng theo tỉ lệ nội dung dài nhất, giới hạn để cột dài không chiếm hết chỗ
-    columns: columns.map((name, i) => ({
-      width: Math.min(Math.max(name.length, ...data.map((d) => d[i].length), 4), 24),
-    })),
+    columns: columns.map((name, i) => ({ width: columnWidth(name, data.map((d) => d[i])) })),
     rows: [tableRow(columns, true), ...data.map((d) => tableRow(d))],
   };
 }

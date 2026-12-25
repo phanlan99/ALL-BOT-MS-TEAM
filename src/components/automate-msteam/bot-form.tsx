@@ -265,7 +265,8 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
             </div>
             {columns.length > BOT_LIMITS.readableColumns && (
               <div className={own.warn}>
-                Tin nhắn hiển thị dạng bảng. Nên chọn tối đa {BOT_LIMITS.readableColumns} cột để bảng không bị chật trên Teams.
+                Tin nhắn hiển thị dạng bảng. Nên chọn tối đa {BOT_LIMITS.readableColumns} cột, nếu không tên cột
+                dài có thể bị cắt thành &quot;…&quot; trên Teams.
               </div>
             )}
           </div>
