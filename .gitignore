@@ -1,0 +1,11 @@
+node_modules
+.next
+out
+build
+*.tsbuildinfo
+next-env.d.ts
+
+# env (chứa mật khẩu DB - KHÔNG commit)
+.env
+.env.local
+.env.*.local
