@@ -47,6 +47,7 @@ export const sidebarSections: NavSection[] = [
     items: [
       { key: "cau-hinh", label: "Cấu hình", icon: "⚙️", href: "/cau-hinh" },
       { key: "ket-noi", label: "Kết nối", icon: "🔌", href: "/ket-noi" },
+      { key: "automate-msteam", label: "AutoMate MSTeam", icon: "🤖", href: "/automate-msteam" },
     ],
   },
 ];
