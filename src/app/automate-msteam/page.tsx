@@ -1,4 +1,5 @@
 import Sidebar from "@/components/sidebar/sidebar";
+import AutomateBots from "@/components/automate-msteam/automate-bots";
 
 export default function AutoMateMSTeamPage() {
   return (
@@ -6,7 +7,7 @@ export default function AutoMateMSTeamPage() {
       <Sidebar />
       <main style={{ flex: 1, minWidth: 0, padding: 28 }}>
         <h1 style={{ marginTop: 0 }}>AutoMate MSTeam</h1>
-        <p>Chức năng đang được phát triển.</p>
+        <AutomateBots />
       </main>
     </div>
   );

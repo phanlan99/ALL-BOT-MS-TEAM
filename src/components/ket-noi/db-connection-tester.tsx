@@ -2,15 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { DbKey, DbTestResult } from "@/lib/db";
+import { DATABASES } from "@/lib/databases";
 import DbSchemaViewer from "./db-schema-viewer";
 import styles from "./db-connection-tester.module.css";
-
-/** passwordEnv: tên biến mật khẩu trong .env.local, dùng cho cảnh báo */
-const DATABASES: { key: DbKey; name: string; passwordEnv: string }[] = [
-  { key: "dnc", name: "DncControl", passwordEnv: "DB_PASSWORD" },
-  { key: "laser", name: "NewLaserMarking", passwordEnv: "LASER_DB_PASSWORD" },
-  { key: "press", name: "PressAMRFY26", passwordEnv: "PRESS_DB_PASSWORD" },
-];
 
 type TestState = { loading: boolean; result?: DbTestResult };
 

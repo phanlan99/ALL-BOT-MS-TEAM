@@ -1,0 +1,45 @@
+/* Phần còn lại dùng chung với cau-hinh/teams-bot-config.module.css */
+.toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.toolbar input {
+  flex: 1;
+  min-width: 200px;
+}
+.columnList {
+  max-height: 320px;
+  overflow-y: auto;
+}
+.warn {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(234, 179, 8, 0.12);
+  color: #facc15;
+  font-size: 12.5px;
+}
+.advanced {
+  margin-top: 16px;
+}
+.advanced summary {
+  width: fit-content;
+  font-size: 13px;
+  color: #c9cfd8;
+  cursor: pointer;
+}
+.danger {
+  background: transparent;
+  color: #f87171;
+  border: 1px solid #7f1d1d;
+  border-radius: 8px;
+  padding: 8px 16px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+}
+.danger:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
