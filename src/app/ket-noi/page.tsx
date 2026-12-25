@@ -5,13 +5,10 @@ export default function KetNoiPage() {
   return (
     <div style={{ display: "flex", minHeight: "100vh" }}>
       <Sidebar />
-      <main style={{ flex: 1, padding: 28 }}>
-        <h1 style={{ marginTop: 0 }}>Kết nối</h1>
-        <div style={{ display: "grid", gap: 20 }}>
-          <DbConnectionTester db="dnc" title="MySQL – DncControl" passwordEnv="DB_PASSWORD" />
-          <DbConnectionTester db="laser" title="MySQL – NewLaserMarking" passwordEnv="LASER_DB_PASSWORD" />
-          <DbConnectionTester db="press" title="MySQL – PressAMRFY26" passwordEnv="PRESS_DB_PASSWORD" />
-        </div>
+      {/* minWidth: 0 để bảng rộng cuộn bên trong, không đẩy tràn cả trang */}
+      <main style={{ flex: 1, minWidth: 0, padding: "20px 24px" }}>
+        <h1 style={{ margin: "0 0 16px", fontSize: 24 }}>Kết nối</h1>
+        <DbConnectionTester />
       </main>
     </div>
   );

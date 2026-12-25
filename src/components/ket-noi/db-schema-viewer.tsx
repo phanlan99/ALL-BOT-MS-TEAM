@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState, type MouseEvent } from "react";
 import type { DbColumn, DbKey, DbTable } from "@/lib/db";
 import CopyButton from "./copy-button";
 import styles from "./db-schema-viewer.module.css";
@@ -17,15 +17,15 @@ const KEY_LABEL: Record<string, string> = {
 };
 
 export default function DbSchemaViewer({ db }: { db: DbKey }) {
-  const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [tables, setTables] = useState<DbTable[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  // Tên cột đã tích theo từng bảng; để ở đây để không mất khi bảng bị lọc khỏi danh sách
+  const [activeName, setActiveName] = useState<string | null>(null);
+  // Tên cột đã tích theo từng bảng; để ở đây để không mất khi chuyển sang bảng khác
   const [selected, setSelected] = useState<Record<string, string[]>>({});
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -41,198 +41,239 @@ export default function DbSchemaViewer({ db }: { db: DbKey }) {
     } finally {
       setLoading(false);
     }
-  }
+  }, [db]);
 
-  function toggle() {
-    if (!open && !tables && !loading) load();
-    setOpen(!open);
-  }
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const keyword = search.trim().toLowerCase();
-  const visible = (tables ?? []).filter(
-    (t) =>
-      t.name.toLowerCase().includes(keyword) ||
-      t.columns.some((c) => c.name.toLowerCase().includes(keyword))
-  );
+  const visible = (tables ?? [])
+    .map((table) => ({
+      table,
+      matches: keyword ? table.columns.filter((c) => c.name.toLowerCase().includes(keyword)).length : 0,
+    }))
+    .filter(({ table, matches }) => matches > 0 || table.name.toLowerCase().includes(keyword));
+
+  // Chưa bấm bảng nào thì hiện bảng đầu tiên trong danh sách
+  const active = tables?.find((t) => t.name === activeName) ?? visible[0]?.table;
 
   return (
-    <div className={styles.wrap}>
-      <button type="button" className={styles.toggle} onClick={toggle} aria-expanded={open}>
-        {open ? "▾ Ẩn chi tiết bảng" : "▸ Xem chi tiết bảng"}
-      </button>
-
-      {open && (
-        <div className={styles.body}>
-          <div className={styles.toolbar}>
-            <input
-              className={styles.search}
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Tìm tên bảng hoặc tên cột..."
-              aria-label="Tìm tên bảng hoặc tên cột"
-            />
-            {tables && (
-              <span className={styles.muted}>
-                {visible.length}/{tables.length} bảng
-              </span>
-            )}
-            <button type="button" className={styles.reload} onClick={load} disabled={loading}>
-              {loading ? "Đang tải..." : "Tải lại"}
+    <div className={styles.panes}>
+      <section className={styles.listPane} aria-label="Danh sách bảng">
+        <div className={styles.listTools}>
+          <input
+            className={styles.search}
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Tìm tên bảng hoặc tên cột..."
+            aria-label="Tìm tên bảng hoặc tên cột"
+          />
+          <div className={styles.listMeta}>
+            <span className={styles.muted}>{tables ? `${visible.length}/${tables.length} bảng` : ""}</span>
+            <button type="button" className={styles.copy} onClick={load} disabled={loading}>
+              {loading ? "Đang tải..." : "↻ Tải lại"}
             </button>
           </div>
+        </div>
 
+        <div className={styles.list}>
           {error && <div className={styles.error}>{error}</div>}
-          {!tables && loading && <div className={styles.muted}>Đang đọc cấu trúc database...</div>}
+          {!tables && loading && <div className={styles.message}>Đang đọc cấu trúc database...</div>}
           {tables && visible.length === 0 && (
-            <div className={styles.muted}>
+            <div className={styles.message}>
               {tables.length === 0 ? "Không có bảng nào, hoặc tài khoản chưa có quyền xem." : "Không tìm thấy bảng phù hợp."}
             </div>
           )}
-
-          {visible.map((t) => (
-            <TableItem
-              key={t.name}
-              table={t}
-              keyword={keyword}
-              selected={selected[t.name] ?? []}
-              onSelect={(names) => setSelected((prev) => ({ ...prev, [t.name]: names }))}
-            />
-          ))}
+          {visible.map(({ table, matches }) => {
+            const isActive = table.name === active?.name;
+            const pickedCount = table.columns.filter((c) => selected[table.name]?.includes(c.name)).length;
+            return (
+              <button
+                key={table.name}
+                type="button"
+                className={`${styles.listItem} ${isActive ? styles.listActive : ""}`}
+                onClick={() => setActiveName(table.name)}
+                aria-current={isActive || undefined}
+              >
+                <span className={styles.listName}>{table.name}</span>
+                {pickedCount > 0 && <span className={styles.picked}>✓ {pickedCount}</span>}
+                <span className={styles.muted}>{matches > 0 ? `${matches} cột khớp` : `${table.columns.length} cột`}</span>
+              </button>
+            );
+          })}
         </div>
-      )}
+      </section>
+
+      <section className={styles.detailPane} aria-label="Chi tiết bảng">
+        {active ? (
+          <TableDetail
+            key={active.name}
+            table={active}
+            keyword={keyword}
+            selected={selected[active.name] ?? []}
+            onSelect={(names) => setSelected((prev) => ({ ...prev, [active.name]: names }))}
+          />
+        ) : (
+          <div className={styles.message}>Chọn một bảng để xem các cột.</div>
+        )}
+      </section>
     </div>
   );
 }
 
-/** Mỗi cột 1 dòng, cách nhau bằng tab để dán vào Excel thành 2 cột */
-function toNameAndType(columns: DbColumn[]) {
-  return columns.map((c) => `${c.name}\t${c.type}`).join("\n");
-}
-
-type TableItemProps = {
+type TableDetailProps = {
   table: DbTable;
   keyword: string;
   selected: string[];
   onSelect: (names: string[]) => void;
 };
 
-function TableItem({ table, keyword, selected, onSelect }: TableItemProps) {
-  const [open, setOpen] = useState(false);
+function TableDetail({ table, keyword, selected, onSelect }: TableDetailProps) {
+  const [filter, setFilter] = useState("");
+  const filterText = filter.trim().toLowerCase();
+  const shown = table.columns.filter(
+    (c) => c.name.toLowerCase().includes(filterText) || c.type.toLowerCase().includes(filterText)
+  );
+
   // Lọc từ table.columns để giữ đúng thứ tự cột trong bảng
   const picked = table.columns.filter((c) => selected.includes(c.name));
-  const allPicked = picked.length > 0 && picked.length === table.columns.length;
+  // Không tích cột nào = sao chép cả bảng
+  const target = picked.length > 0 ? picked : table.columns;
+
+  const shownPicked = shown.filter((c) => selected.includes(c.name)).length;
+  const allShownPicked = shown.length > 0 && shownPicked === shown.length;
+
+  // Ẩn các cột thông tin không có dữ liệu cho gọn
+  const hasDefault = table.columns.some((c) => c.defaultValue !== null);
+  const hasExtra = table.columns.some((c) => c.extra);
+  const hasComment = table.columns.some((c) => c.comment);
 
   function toggleColumn(name: string) {
     onSelect(selected.includes(name) ? selected.filter((n) => n !== name) : [...selected, name]);
   }
 
+  function toggleShown() {
+    const shownNames = shown.map((c) => c.name);
+    const others = selected.filter((n) => !shownNames.includes(n));
+    onSelect(allShownPicked ? others : [...others, ...shownNames]);
+  }
+
+  function onRowClick(e: MouseEvent, column: DbColumn) {
+    // Bỏ qua khi bấm nút sao chép / ô tích, hoặc khi đang bôi đen chữ
+    if ((e.target as HTMLElement).closest("button, input")) return;
+    if (window.getSelection()?.toString()) return;
+    toggleColumn(column.name);
+  }
+
   return (
-    <div className={styles.table}>
-      <div className={styles.tableRow}>
-        <button type="button" className={styles.tableHeader} onClick={() => setOpen(!open)} aria-expanded={open}>
-          <span aria-hidden>{open ? "▾" : "▸"}</span>
-          <span className={styles.tableName}>{table.name}</span>
+    <>
+      <div className={styles.detailHead}>
+        <div className={styles.titleRow}>
+          <h2 className={styles.title}>{table.name}</h2>
           {table.isView && <span className={styles.badge}>View</span>}
-          {table.comment && <span className={styles.muted}>{table.comment}</span>}
-          <span className={styles.count}>{table.columns.length} cột</span>
-        </button>
-        <div className={styles.actions}>
           <CopyButton text={table.name} label="Tên bảng" title={`Sao chép tên bảng ${table.name}`} />
+          {table.comment && <span className={styles.muted}>{table.comment}</span>}
+        </div>
+
+        <div className={styles.copyBar}>
+          <span className={picked.length > 0 ? styles.pickedText : styles.muted}>
+            {picked.length > 0
+              ? `Sao chép ${picked.length}/${table.columns.length} cột đã chọn:`
+              : `Sao chép tất cả ${table.columns.length} cột:`}
+          </span>
           <CopyButton
-            text={toNameAndType(table.columns)}
-            label="Tất cả cột + kiểu"
-            title={`Sao chép tất cả tên cột và kiểu dữ liệu của bảng ${table.name}`}
+            text={target.map((c) => `${c.name}\t${c.type}`).join("\n")}
+            label="Cột + kiểu"
+            title="Mỗi cột một dòng, dán vào Excel thành 2 cột"
+          />
+          <CopyButton
+            text={target.map((c) => c.name).join(", ")}
+            label="Chỉ tên cột"
+            title="Tên cột cách nhau bằng dấu phẩy, dùng cho câu SELECT"
+          />
+          <CopyButton text={target.map((c) => c.type).join("\n")} label="Chỉ kiểu" title="Mỗi kiểu dữ liệu một dòng" />
+          {picked.length > 0 && (
+            <button type="button" className={styles.copy} onClick={() => onSelect([])}>
+              Bỏ chọn
+            </button>
+          )}
+          <input
+            className={`${styles.search} ${styles.columnFilter}`}
+            type="search"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Lọc cột hoặc kiểu..."
+            aria-label="Lọc cột hoặc kiểu dữ liệu trong bảng này"
           />
         </div>
       </div>
 
-      {open && (
-        <div className={styles.selection}>
-          {picked.length === 0 ? (
-            <span className={styles.muted}>Tích chọn các cột cần dùng để sao chép.</span>
-          ) : (
-            <>
-              <span className={styles.selectedCount}>
-                Đã chọn {picked.length}/{table.columns.length} cột
-              </span>
-              <CopyButton text={toNameAndType(picked)} label="Cột + kiểu" title="Sao chép tên cột và kiểu dữ liệu đã chọn" />
-              <CopyButton
-                text={picked.map((c) => c.name).join(", ")}
-                label="Chỉ tên cột"
-                title="Sao chép tên các cột đã chọn, cách nhau bằng dấu phẩy"
-              />
-              <CopyButton
-                text={picked.map((c) => c.type).join("\n")}
-                label="Chỉ kiểu"
-                title="Sao chép kiểu dữ liệu của các cột đã chọn, mỗi kiểu một dòng"
-              />
-              <button type="button" className={styles.copy} onClick={() => onSelect([])}>
-                Bỏ chọn
-              </button>
-            </>
-          )}
-        </div>
-      )}
-
-      {open && (
-        <div className={styles.scroll}>
-          <table className={styles.columns}>
-            <thead>
-              <tr>
-                <th>
-                  <input
-                    type="checkbox"
-                    className={styles.checkbox}
-                    checked={allPicked}
-                    ref={(el) => {
-                      if (el) el.indeterminate = picked.length > 0 && !allPicked;
-                    }}
-                    onChange={() => onSelect(allPicked ? [] : table.columns.map((c) => c.name))}
-                    title="Chọn / bỏ chọn tất cả"
-                    aria-label={`Chọn tất cả cột của bảng ${table.name}`}
-                  />
-                </th>
-                <th>#</th>
-                <th>Tên cột</th>
-                <th>Kiểu dữ liệu</th>
-                <th>Cho phép NULL</th>
-                <th>Khóa</th>
-                <th>Mặc định</th>
-                <th>Khác</th>
-                <th>Ghi chú</th>
-              </tr>
-            </thead>
-            <tbody>
-              {table.columns.map((c, i) => (
-                <tr key={c.name} className={keyword && c.name.toLowerCase().includes(keyword) ? styles.match : undefined}>
+      <div className={styles.scroll}>
+        <table className={styles.columns}>
+          <thead>
+            <tr>
+              <th>
+                <input
+                  type="checkbox"
+                  className={styles.checkbox}
+                  checked={allShownPicked}
+                  disabled={shown.length === 0}
+                  ref={(el) => {
+                    if (el) el.indeterminate = shownPicked > 0 && !allShownPicked;
+                  }}
+                  onChange={toggleShown}
+                  title="Chọn / bỏ chọn tất cả cột đang hiện"
+                  aria-label="Chọn tất cả cột đang hiện"
+                />
+              </th>
+              <th>Tên cột</th>
+              <th>Kiểu dữ liệu</th>
+              <th>Khóa</th>
+              <th>Cho phép NULL</th>
+              {hasDefault && <th>Mặc định</th>}
+              {hasExtra && <th>Khác</th>}
+              {hasComment && <th>Ghi chú</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((c) => {
+              const isPicked = selected.includes(c.name);
+              const isMatch = keyword !== "" && c.name.toLowerCase().includes(keyword);
+              return (
+                <tr
+                  key={c.name}
+                  className={isPicked ? styles.rowPicked : isMatch ? styles.match : undefined}
+                  onClick={(e) => onRowClick(e, c)}
+                >
                   <td>
                     <input
                       type="checkbox"
                       className={styles.checkbox}
-                      checked={selected.includes(c.name)}
+                      checked={isPicked}
                       onChange={() => toggleColumn(c.name)}
                       aria-label={`Chọn cột ${c.name}`}
                     />
                   </td>
-                  <td>{i + 1}</td>
                   <td className={styles.columnName}>
                     {c.name} <CopyButton text={c.name} title={`Sao chép tên cột ${c.name}`} />
                   </td>
                   <td className={styles.type}>
                     {c.type} <CopyButton text={c.type} title={`Sao chép kiểu dữ liệu ${c.type}`} />
                   </td>
-                  <td>{c.nullable ? "Có" : "Không"}</td>
                   <td>{KEY_LABEL[c.key] ?? c.key}</td>
-                  <td>{c.defaultValue === "" ? "''" : c.defaultValue}</td>
-                  <td>{c.extra}</td>
-                  <td>{c.comment}</td>
+                  <td>{c.nullable ? "Có" : "Không"}</td>
+                  {hasDefault && <td>{c.defaultValue === "" ? "''" : c.defaultValue}</td>}
+                  {hasExtra && <td>{c.extra}</td>}
+                  {hasComment && <td>{c.comment}</td>}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
+              );
+            })}
+          </tbody>
+        </table>
+        {shown.length === 0 && <div className={styles.message}>Không có cột phù hợp.</div>}
+      </div>
+    </>
   );
 }

@@ -1,33 +1,48 @@
 .wrap {
-  max-width: 900px;
-}
-.card {
-  background: #1b1e23;
-  border: 1px solid #2c3038;
-  border-radius: 12px;
-  padding: 20px;
-}
-.header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
+}
+
+/* ---------- Chọn database ---------- */
+.picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+.dbButton {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
+  gap: 8px;
+  background: #1b1e23;
+  color: #c9cfd8;
+  border: 1px solid #2c3038;
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-family: inherit;
+  cursor: pointer;
 }
-.title {
-  font-size: 16px;
+.dbButton:hover {
+  background: #23272e;
+}
+.dbActive,
+.dbActive:hover {
+  background: #2c3340;
+  border-color: #7dd3fc;
+  color: #fff;
+}
+.dbName {
+  font-size: 15px;
   font-weight: 700;
-}
-.sub {
-  font-size: 12.5px;
-  color: #8b929c;
-  margin-top: 4px;
 }
 .status {
-  padding: 5px 12px;
+  padding: 3px 10px;
   border-radius: 999px;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 700;
+  white-space: nowrap;
 }
 .ok {
   background: rgba(46, 160, 67, 0.15);
@@ -37,42 +52,88 @@
   background: rgba(220, 38, 38, 0.15);
   color: #f87171;
 }
-.loading,
-.idle {
+.loading {
   background: #3a3f47;
   color: #c9cfd8;
 }
-.warn {
-  margin-top: 14px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: rgba(234, 179, 8, 0.12);
-  color: #facc15;
-  font-size: 13px;
+
+/* ---------- Thông tin kết nối ---------- */
+.info {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  background: #1b1e23;
+  border: 1px solid #2c3038;
+  border-radius: 10px;
+  padding: 10px 14px;
 }
+.infoRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.sub {
+  font-size: 13px;
+  color: #a3abb6;
+  word-break: break-word;
+}
+.button {
+  background: #23272e;
+  color: #c9cfd8;
+  border: 1px solid #3a3f47;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-family: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.button:hover {
+  background: #2c3138;
+}
+.button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.warn,
 .error {
-  margin-top: 14px;
   padding: 10px 12px;
   border-radius: 8px;
-  background: rgba(220, 38, 38, 0.12);
-  color: #fca5a5;
   font-size: 13px;
   word-break: break-word;
 }
+.warn {
+  background: rgba(234, 179, 8, 0.12);
+  color: #facc15;
+}
+.error {
+  background: rgba(220, 38, 38, 0.12);
+  color: #fca5a5;
+}
+.summary {
+  width: fit-content;
+  font-size: 13px;
+  color: #a3abb6;
+  cursor: pointer;
+}
+.summary:hover {
+  color: #fff;
+}
 .grid {
-  margin-top: 16px;
+  margin-top: 10px;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
 }
 .stat {
   background: #23272e;
   border-radius: 8px;
-  padding: 10px 12px;
+  padding: 8px 12px;
 }
 .statLabel {
   font-size: 11.5px;
-  color: #8b929c;
+  color: #a3abb6;
 }
 .statValue {
   font-size: 14px;
@@ -81,7 +142,7 @@
   word-break: break-word;
 }
 .pings {
-  margin-top: 14px;
+  margin-top: 10px;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -90,33 +151,4 @@
   font-size: 12px;
   padding: 3px 10px;
   border-radius: 999px;
-}
-.pingOk {
-  background: rgba(46, 160, 67, 0.15);
-  color: #4ade80;
-}
-.pingFail {
-  background: rgba(220, 38, 38, 0.15);
-  color: #f87171;
-}
-.footer {
-  margin-top: 18px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-}
-.button {
-  background: linear-gradient(90deg, #56637a 0%, #4b566a 100%);
-  color: #fff;
-  border: none;
-  border-radius: 8px;
-  padding: 9px 16px;
-  font-weight: 700;
-  cursor: pointer;
-  font-family: inherit;
-}
-.button:disabled {
-  opacity: 0.6;
-  cursor: default;
 }
