@@ -235,6 +235,29 @@ export function buildPlainTestCard(text: string) {
 
 export type SendResult = { ok: boolean; status?: number; error?: string; ms: number };
 
+const NETWORK_ERRORS: Record<string, string> = {
+  ENOTFOUND: "không tìm thấy máy chủ (sai URL, hoặc lỗi DNS / mạng)",
+  EAI_AGAIN: "DNS không phản hồi, kiểm tra mạng của máy chạy server",
+  ECONNREFUSED: "máy chủ từ chối kết nối",
+  ECONNRESET: "kết nối bị ngắt giữa chừng (mạng / proxy / tường lửa)",
+  ETIMEDOUT: "quá thời gian kết nối (mạng / proxy / tường lửa)",
+  UND_ERR_CONNECT_TIMEOUT: "quá thời gian kết nối (mạng / proxy / tường lửa)",
+  UND_ERR_SOCKET: "kết nối bị ngắt giữa chừng (mạng / proxy / tường lửa)",
+  SELF_SIGNED_CERT_IN_CHAIN: "chứng chỉ HTTPS không được tin cậy (thường do proxy công ty)",
+  UNABLE_TO_VERIFY_LEAF_SIGNATURE: "chứng chỉ HTTPS không được tin cậy (thường do proxy công ty)",
+  UNABLE_TO_GET_ISSUER_CERT_LOCALLY: "chứng chỉ HTTPS không được tin cậy (thường do proxy công ty)",
+};
+
+/** fetch chỉ báo "fetch failed", lý do thật nằm ở cause. Chỉ ghi tên máy chủ, không ghi cả URL vì URL là bí mật. */
+function describeFetchError(e: unknown, url: string): string {
+  const { name, message, cause } = e as Error & { cause?: { code?: string; message?: string } };
+  const host = URL.canParse(url) ? new URL(url).host : "URL không hợp lệ";
+  if (name === "TimeoutError") return `Quá 15 giây không có phản hồi [${host}]`;
+  const code = cause?.code;
+  const reason = (code && NETWORK_ERRORS[code]) || cause?.message || message;
+  return `Không kết nối được: ${reason}${code ? ` (${code})` : ""} [${host}]`;
+}
+
 export async function postToWebhook(url: string, payload: unknown): Promise<SendResult> {
   const t0 = Date.now();
   try {
@@ -251,6 +274,6 @@ export async function postToWebhook(url: string, payload: unknown): Promise<Send
     const text = (await res.text().catch(() => "")).slice(0, 300);
     return { ok: false, status: res.status, error: `HTTP ${res.status} ${text}`.trim(), ms };
   } catch (e) {
-    return { ok: false, error: (e as Error).message, ms: Date.now() - t0 };
+    return { ok: false, error: describeFetchError(e, url), ms: Date.now() - t0 };
   }
 }

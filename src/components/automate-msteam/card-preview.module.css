@@ -1,0 +1,120 @@
+/* Mô phỏng card trên Teams (giao diện sáng) */
+.card {
+  margin-top: 10px;
+  max-width: 640px;
+  padding: 0 16px 16px;
+  background: #fff;
+  color: #242424;
+  border: 1px solid #d1d1d1;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.phone {
+  max-width: 280px;
+}
+/* Tin nhắn HTML: bảng rộng hơn khung thì kéo ngang */
+.html {
+  padding-top: 12px;
+  overflow-x: auto;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.html table {
+  margin-top: 6px;
+  border-collapse: collapse;
+}
+.html th,
+.html td {
+  padding: 6px 8px;
+  text-align: left;
+}
+.facts {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.facts > div {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: 10px;
+  padding: 2px 0;
+}
+.facts dt {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.header {
+  margin: 0 -16px;
+  padding: 12px 16px;
+}
+
+/* Màu theo "style" của Adaptive Card */
+.emphasis {
+  background: #f5f5f5;
+}
+.accent {
+  background: #ebf3fc;
+}
+.good {
+  background: #e7f2da;
+}
+.warning {
+  background: #fff4ce;
+}
+.attention {
+  background: #fde7e9;
+}
+
+.text {
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.bold {
+  font-weight: 700;
+}
+.small {
+  font-size: 12px;
+}
+.medium {
+  font-size: 16px;
+}
+.subtle {
+  color: #616161;
+}
+.noWrap {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.spaceSmall {
+  margin-top: 6px;
+}
+.spaceLarge,
+.facts.spaceLarge {
+  margin-top: 18px;
+}
+.separator {
+  padding-top: 10px;
+  border-top: 1px solid #e0e0e0;
+}
+
+.table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.table th,
+.table td {
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.grid th,
+.grid td {
+  border: 1px solid #e0e0e0;
+}

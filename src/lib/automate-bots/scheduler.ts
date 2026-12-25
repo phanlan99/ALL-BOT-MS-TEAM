@@ -1,39 +1,46 @@
+import { getDbName } from "../databases";
 import { maskWebhookUrl } from "../teams-bot/config";
 import { postToWebhook } from "../teams-bot/teams";
-import { buildFittingCard, buildTableCard } from "./card";
-import type { AutomateBot, BotLog, BotSource, BotStatus, PublicBot } from "./shared";
-import { fetchLatestRow, fetchNewRows } from "./source";
+import { buildFittingCard, type CardDesign, type CardSection } from "./card";
+import type { AutomateBot, BotLog, BotSource, BotStatus, PublicBot, SavedSource } from "./shared";
+import { fetchLatestRow, fetchNewRows, type SourceRow } from "./source";
 import { getBot, listBots, moveCursor } from "./store";
 
 /**
  * Chạy nền cho các bot của trang /automate-msteam (độc lập với bot alarm ở /cau-hinh).
- * Mỗi TICK_MS kiểm tra bot nào đến giờ thì quét: đọc bản ghi có cột mốc > last_cursor,
- * gộp thành 1 bảng (tách nhiều tin nếu quá lớn), gửi xong mới dời mốc. Gửi lỗi => dừng, lượt sau gửi lại.
+ * Mỗi TICK_MS kiểm tra bot nào đến giờ thì quét: đọc bản ghi có cột mốc > last_cursor ở từng bảng,
+ * gửi gộp 1 card hoặc tách mỗi bảng 1 card (bot.mergeCards), gửi xong mới dời mốc.
+ * Gửi lỗi thì lượt sau gửi lại.
  * Trạng thái giữ trong globalThis để không chạy trùng khi dev hot-reload.
  */
 const TICK_MS = 5000;
 const FETCH_LIMIT = 200;
-const MAX_LOG = 20;
+const MAX_LOG = 30;
 
 type BotRuntime = BotStatus & {
   running: boolean;
-  /** Số bản ghi đã gửi trong nhóm cùng mốc bị gửi dở, để lượt sau không gửi trùng */
-  partial?: { cursor: string; sent: number };
+  /** Theo id bảng: số bản ghi đã gửi trong nhóm cùng mốc bị gửi dở, để lượt sau không gửi trùng */
+  partials: Map<number, { cursor: string; sent: number }>;
 };
 
-type Manager = { started: boolean; bots: Map<number, BotRuntime> };
+type Manager = {
+  started: boolean;
+  bots: Map<number, BotRuntime>;
+  /** Hàm quét của bản code mới nhất; vòng lặp luôn gọi qua đây để dev hot-reload không chạy mãi code cũ */
+  scan?: () => Promise<void>;
+};
 
-const g = globalThis as unknown as { _automateBots?: Manager };
+const g = globalThis as unknown as { _automateBotManager?: Manager };
 
 function getManager(): Manager {
-  return (g._automateBots ??= { started: false, bots: new Map() });
+  return (g._automateBotManager ??= { started: false, bots: new Map() });
 }
 
 function getRuntime(id: number): BotRuntime {
   const { bots } = getManager();
   let rt = bots.get(id);
   if (!rt) {
-    rt = { running: false, sentCount: 0, failCount: 0, logs: [] };
+    rt = { running: false, partials: new Map(), sourceErrors: {}, sentCount: 0, failCount: 0, logs: [] };
     bots.set(id, rt);
   }
   return rt;
@@ -44,27 +51,125 @@ export function forgetBot(id: number) {
   getManager().bots.delete(id);
 }
 
-/** Bot vừa được sửa / đặt lại mốc: bỏ lỗi cũ và phần gửi dở */
-export function clearBotError(id: number) {
+/** Bot vừa được sửa / đặt lại mốc: bỏ lỗi cũ */
+export function clearBotErrors(id: number) {
   const rt = getRuntime(id);
   rt.lastError = undefined;
-  rt.partial = undefined;
+  rt.sourceErrors = {};
 }
 
 export function toPublicBot(bot: AutomateBot): PublicBot {
   const { webhookUrl, ...rest } = bot;
-  const { lastRunAt, lastSuccessAt, lastError, sentCount, failCount, logs } = getRuntime(bot.id);
+  const { lastRunAt, lastSuccessAt, lastError, sourceErrors, sentCount, failCount, logs } = getRuntime(bot.id);
   return {
     ...rest,
     hasWebhook: webhookUrl.length > 0,
     webhookMasked: maskWebhookUrl(webhookUrl),
-    status: { lastRunAt, lastSuccessAt, lastError, sentCount, failCount, logs },
+    status: { lastRunAt, lastSuccessAt, lastError, sourceErrors, sentCount, failCount, logs },
   };
 }
 
 function pushLog(rt: BotRuntime, log: BotLog) {
   rt.logs.unshift(log);
   if (rt.logs.length > MAX_LOG) rt.logs.length = MAX_LOG;
+}
+
+const sourceLabel = (s: BotSource) => `${getDbName(s.dbKey)} · ${s.tableName}`;
+
+/** Gửi 1 card và tạo dòng nhật ký tương ứng */
+async function postCard(webhookUrl: string, card: unknown, sections: CardSection[], test?: boolean): Promise<BotLog> {
+  const res = await postToWebhook(webhookUrl, card);
+  const ranges = sections.map(({ rows }) => {
+    if (rows.length === 0) return "-";
+    const first = rows[0].cursor;
+    const last = rows[rows.length - 1].cursor;
+    return first === last ? first : `${first} → ${last}`;
+  });
+  return {
+    at: new Date().toISOString(),
+    source: sections.map((s) => sourceLabel(s.source)).join(" + "),
+    cursor: ranges.join(" + "),
+    rows: sections.reduce((sum, s) => sum + s.rows.length, 0),
+    ok: res.ok,
+    ms: res.ms,
+    error: res.error,
+    test,
+  };
+}
+
+/* ---------- Dữ liệu chờ gửi của 1 bảng ---------- */
+
+/** Các dòng rows[next..stop) đang chờ gửi; saved = mốc đang lưu trong DB */
+type Pending = { source: SavedSource; rows: SourceRow[]; next: number; stop: number; saved: string };
+
+// Cột ngày giờ có thể trùng giá trị, nên các bản ghi cùng mốc được coi là 1 nhóm:
+// chỉ dời mốc khi đã gửi xong cả nhóm.
+const groupStart = (rows: SourceRow[], index: number) => rows.findIndex((r) => r.cursor === rows[index].cursor);
+function groupEnd(rows: SourceRow[], index: number) {
+  let end = index;
+  while (end < rows.length && rows[end].cursor === rows[index].cursor) end++;
+  return end;
+}
+
+async function loadPending(bot: AutomateBot, source: SavedSource, rt: BotRuntime): Promise<Pending | null> {
+  if (source.lastCursor == null) return null;
+  const rows = await fetchNewRows(source, source.lastCursor, FETCH_LIMIT);
+
+  // Nhóm cuối có thể bị LIMIT cắt ngang: để lượt sau đọc đủ
+  if (rows.length === FETCH_LIMIT) {
+    const lastGroup = groupStart(rows, rows.length - 1);
+    if (lastGroup > 0) rows.length = lastGroup;
+  }
+
+  // Bỏ qua các bản ghi của nhóm đầu đã gửi ở lượt trước
+  const partial = rt.partials.get(source.id);
+  let next = 0;
+  if (rows.length > 0 && partial?.cursor === rows[0].cursor) next = Math.min(partial.sent, groupEnd(rows, 0));
+
+  // Lấy tối đa maxPerCycle bản ghi, kéo dài tới hết nhóm cuối
+  let stop = Math.min(next + bot.maxPerCycle, rows.length);
+  if (stop > next) stop = groupEnd(rows, stop - 1);
+
+  return stop > next ? { source, rows, next, stop, saved: source.lastCursor } : null;
+}
+
+/** Ghi nhận `count` dòng vừa gửi thành công và dời mốc tới nhóm cuối cùng đã gửi trọn vẹn */
+async function markSent(p: Pending, count: number, rt: BotRuntime) {
+  p.next += count;
+  const lastIndex = p.next - 1;
+  const start = groupStart(p.rows, lastIndex);
+  const groupDone = p.next === groupEnd(p.rows, lastIndex);
+  if (groupDone) rt.partials.delete(p.source.id);
+  else rt.partials.set(p.source.id, { cursor: p.rows[lastIndex].cursor, sent: p.next - start });
+
+  const cursor = groupDone ? p.rows[lastIndex].cursor : start > 0 ? p.rows[start - 1].cursor : p.saved;
+  if (cursor === p.saved) return;
+  if (await moveCursor(p.source.id, p.saved, cursor)) p.saved = cursor;
+  // Mốc bị đổi trong lúc gửi = người dùng vừa sửa / tắt / xóa: dừng bảng này
+  else p.stop = p.next;
+}
+
+/** Gửi hết dữ liệu chờ của các bảng trong `group` chung card (tách nhiều card nếu quá lớn). Ném lỗi nếu gửi thất bại. */
+async function sendGroup(bot: AutomateBot, group: Pending[], rt: BotRuntime): Promise<number> {
+  let sent = 0;
+  for (;;) {
+    const active = group.filter((p) => p.next < p.stop);
+    if (active.length === 0) return sent;
+
+    const { card, sections } = buildFittingCard(
+      bot,
+      active.map((p) => ({ source: p.source, rows: p.rows.slice(p.next, p.stop) }))
+    );
+    const log = await postCard(bot.webhookUrl, card, sections);
+    pushLog(rt, log);
+    if (!log.ok) throw new Error(`Gửi card lỗi: ${log.error ?? "không rõ"}`);
+
+    sent += log.rows;
+    rt.sentCount += log.rows;
+    rt.lastSuccessAt = log.at;
+    // sections là phần đầu của active, cùng thứ tự
+    for (const [i, s] of sections.entries()) await markSent(active[i], s.rows.length, rt);
+  }
 }
 
 export type RunResult = { sent: number; failed: boolean; message?: string };
@@ -80,66 +185,43 @@ export async function runBot(id: number): Promise<RunResult> {
   try {
     const bot = await getBot(id);
     if (!bot) return { sent, failed: true, message: "Bot không còn tồn tại." };
-    if (!bot.enabled || bot.lastCursor == null) return { sent, failed: false, message: "Bot đang tắt." };
+    if (!bot.enabled) return { sent, failed: false, message: "Bot đang tắt." };
 
-    const rows = await fetchNewRows(bot, bot.lastCursor, FETCH_LIMIT);
-    // Cột ngày giờ có thể trùng giá trị, nên các bản ghi cùng mốc được coi là 1 nhóm:
-    // chỉ dời mốc khi đã gửi xong cả nhóm.
-    const groupStart = (index: number) => rows.findIndex((r) => r.cursor === rows[index].cursor);
-    const groupEnd = (index: number) => {
-      let end = index;
-      while (end < rows.length && rows[end].cursor === rows[index].cursor) end++;
-      return end;
+    const errors: Record<number, string> = {};
+    const messages: string[] = [];
+    const addError = (sources: SavedSource[], e: unknown) => {
+      const text = (e as Error).message;
+      rt.failCount++;
+      for (const s of sources) errors[s.id] = text;
+      messages.push(`${sources.map(sourceLabel).join(" + ")}: ${text}`);
     };
 
-    // Nhóm cuối có thể bị LIMIT cắt ngang: để lượt sau đọc đủ
-    if (rows.length === FETCH_LIMIT) {
-      const lastGroup = groupStart(rows.length - 1);
-      if (lastGroup > 0) rows.length = lastGroup;
-    }
-
-    // Bỏ qua các bản ghi của nhóm đầu đã gửi ở lượt trước
-    let i = 0;
-    if (rows.length > 0 && rt.partial?.cursor === rows[0].cursor) i = Math.min(rt.partial.sent, groupEnd(0));
-
-    // Lấy tối đa maxPerCycle bản ghi, kéo dài tới hết nhóm cuối
-    let stop = Math.min(i + bot.maxPerCycle, rows.length);
-    if (stop > i) stop = groupEnd(stop - 1);
-
-    let saved = bot.lastCursor;
-    while (i < stop) {
-      const { card, count } = buildFittingCard(bot.name, bot, rows.slice(i, stop));
-      const first = rows[i].cursor;
-      const last = rows[i + count - 1].cursor;
-      const range = first === last ? first : `${first} → ${last}`;
-
-      const res = await postToWebhook(bot.webhookUrl, card);
-      pushLog(rt, { at: new Date().toISOString(), cursor: range, rows: count, ok: res.ok, ms: res.ms, error: res.error });
-      if (!res.ok) {
-        rt.failCount++;
-        rt.lastError = `Gửi bản ghi ${bot.cursorColumn} = ${range} lỗi: ${res.error ?? "không rõ"}`;
-        return { sent, failed: true, message: rt.lastError };
-      }
-      i += count;
-      sent += count;
-      rt.sentCount += count;
-      rt.lastSuccessAt = new Date().toISOString();
-
-      // Mốc mới = nhóm cuối cùng đã gửi trọn vẹn
-      const start = groupStart(i - 1);
-      const groupDone = i === groupEnd(i - 1);
-      rt.partial = groupDone ? undefined : { cursor: last, sent: i - start };
-      const next = groupDone ? last : start > 0 ? rows[start - 1].cursor : saved;
-      if (next !== saved) {
-        if (!(await moveCursor(id, saved, next))) {
-          return { sent, failed: false, message: "Bot vừa được thay đổi, dừng lượt quét này." };
-        }
-        saved = next;
+    // Bảng đọc lỗi thì bỏ qua, các bảng còn lại vẫn gửi
+    const pendings: Pending[] = [];
+    for (const source of bot.sources) {
+      try {
+        const pending = await loadPending(bot, source, rt);
+        if (pending) pendings.push(pending);
+      } catch (e) {
+        addError([source], e);
       }
     }
 
+    const groups = bot.mergeCards ? [pendings] : pendings.map((p) => [p]);
+    for (const group of groups) {
+      try {
+        sent += await sendGroup(bot, group, rt);
+      } catch (e) {
+        addError(
+          group.filter((p) => p.next < p.stop).map((p) => p.source),
+          e
+        );
+      }
+    }
+
+    rt.sourceErrors = errors;
     rt.lastError = undefined;
-    return { sent, failed: false };
+    return messages.length ? { sent, failed: true, message: messages.join(" | ") } : { sent, failed: false };
   } catch (e) {
     rt.lastError = `Lỗi lượt quét: ${(e as Error).message}`;
     return { sent, failed: true, message: rt.lastError };
@@ -148,7 +230,7 @@ export async function runBot(id: number): Promise<RunResult> {
   }
 }
 
-async function tick() {
+async function scanBots() {
   try {
     const now = Date.now();
     for (const bot of await listBots()) {
@@ -161,30 +243,68 @@ async function tick() {
   } catch (e) {
     console.error("[automate-bots] Không đọc được danh sách bot:", (e as Error).message);
   }
+}
+
+async function tick() {
+  await getManager().scan?.();
   setTimeout(tick, TICK_MS);
 }
 
-/** Gọi khi server khởi động (instrumentation) – chỉ chạy 1 lần / process */
+/**
+ * Gọi khi server khởi động (instrumentation) và mỗi lần trang tải danh sách bot.
+ * Vòng lặp chỉ tạo 1 lần / process; các lần gọi sau chỉ cập nhật hàm quét.
+ */
 export function startAutomateBots() {
   const manager = getManager();
+  manager.scan = scanBots;
   if (manager.started) return;
   manager.started = true;
   setTimeout(tick, 3000);
   console.log("[automate-bots] scheduler started");
 }
 
-/** Gửi thử bản ghi mới nhất, không thay đổi mốc */
-export async function sendTest(webhookUrl: string, name: string, source: BotSource, botId?: number): Promise<BotLog> {
-  const row = await fetchLatestRow(source);
-  const res = await postToWebhook(webhookUrl, buildTableCard(name, source, row ? [row] : [], true));
-  const log: BotLog = {
-    at: new Date().toISOString(),
-    cursor: row?.cursor ?? null,
-    ok: res.ok,
-    ms: res.ms,
-    error: res.error,
-    test: true,
-  };
-  if (botId != null) pushLog(getRuntime(botId), log);
-  return log;
+type SampleInput = { design: CardDesign; sources: BotSource[]; mergeCards: boolean };
+
+/** Dựng card từ bản ghi mới nhất của từng bảng, theo đúng chế độ gộp / tách */
+async function buildSampleCards({ design, sources, mergeCards }: SampleInput, isTest: boolean) {
+  const errors: string[] = [];
+  const ready: CardSection[] = [];
+  for (const source of sources) {
+    try {
+      const row = await fetchLatestRow(source);
+      ready.push({ source, rows: row ? [row] : [] });
+    } catch (e) {
+      errors.push(`${source.tableName}: ${(e as Error).message}`);
+    }
+  }
+
+  const cards: ReturnType<typeof buildFittingCard>[] = [];
+  for (const group of mergeCards ? [ready] : ready.map((s) => [s])) {
+    let rest = group;
+    while (rest.length > 0) {
+      const built = buildFittingCard(design, rest, isTest);
+      cards.push(built);
+      rest = rest.slice(built.sections.length); // mỗi bảng chỉ có tối đa 1 dòng nên không bị cắt giữa chừng
+    }
+  }
+  return { cards, errors };
+}
+
+/** Gửi thử lên Teams, không thay đổi mốc */
+export async function sendTest(webhookUrl: string, input: SampleInput, botId?: number) {
+  const { cards, errors } = await buildSampleCards(input, true);
+  let sent = 0;
+  for (const { card, sections } of cards) {
+    const log = await postCard(webhookUrl, card, sections, true);
+    if (botId != null) pushLog(getRuntime(botId), log);
+    if (log.ok) sent++;
+    else errors.push(`${log.source}: ${log.error ?? "không rõ"}`);
+  }
+  return { sent, errors };
+}
+
+/** Nội dung card để xem trước trên web, không gửi gì ra ngoài */
+export async function buildPreview(input: SampleInput) {
+  const { cards, errors } = await buildSampleCards(input, false);
+  return { cards: cards.map(({ card }) => ({ body: card.attachments[0].content.body, html: card.html })), errors };
 }

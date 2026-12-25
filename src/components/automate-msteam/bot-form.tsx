@@ -1,11 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { BOT_LIMITS, isCursorType, isDateType, type PublicBot } from "@/lib/automate-bots/shared";
-import { DATABASES } from "@/lib/databases";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  BOT_LIMITS,
+  CARD_LAYOUTS,
+  DEFAULT_CARD_STYLE,
+  HEADER_COLORS,
+  type CardStyle,
+  type HeaderColor,
+  type PublicBot,
+} from "@/lib/automate-bots/shared";
 import type { DbKey, DbTable } from "@/lib/db";
 import styles from "../cau-hinh/teams-bot-config.module.css";
 import own from "./automate-bots.module.css";
+import CardPreview from "./card-preview";
+import SourceEditor, { missingInSource, type SchemaState, type SourceDraft } from "./source-editor";
 
 type Props = {
   /** null = tạo mới */
@@ -14,96 +23,105 @@ type Props = {
   onCancel: () => void;
 };
 
-/** Tự chọn cột nhận biết dữ liệu mới: cột tự tăng, nếu không có thì khóa chính đơn kiểu số */
-function guessCursor(table: DbTable): string {
-  const auto = table.columns.find((c) => c.extra.includes("auto_increment"));
-  if (auto) return auto.name;
-  const primary = table.columns.filter((c) => c.key === "PRI");
-  if (primary.length === 1 && isCursorType(primary[0].type)) return primary[0].name;
-  return "";
+/** Màu mẫu trên nút chọn, gần với màu Teams hiển thị */
+const SWATCH: Record<HeaderColor, string> = {
+  emphasis: "#d1d1d1",
+  accent: "#5b9bd5",
+  good: "#6bb700",
+  warning: "#f8d22a",
+  attention: "#d13438",
+};
+
+const emptySource = (key: number, dbKey: DbKey | null): SourceDraft => ({
+  key,
+  title: "",
+  dbKey,
+  tableName: "",
+  columns: [],
+  columnLabels: {},
+  cursorColumn: "",
+});
+
+/** Dữ liệu 1 bảng gửi lên API (bỏ khóa tạm của React) */
+function toPayload({ id, title, dbKey, tableName, columns, columnLabels, cursorColumn }: SourceDraft) {
+  return { id, title, dbKey, tableName, columns, columnLabels, cursorColumn };
 }
 
 export default function BotForm({ bot, onSaved, onCancel }: Props) {
   const [name, setName] = useState(bot?.name ?? "");
   const [webhookUrl, setWebhookUrl] = useState("");
-  const [dbKey, setDbKey] = useState<DbKey | null>(bot?.dbKey ?? null);
-  const [tableName, setTableName] = useState(bot?.tableName ?? "");
-  const [columns, setColumns] = useState<string[]>(bot?.columns ?? []);
-  const [cursorColumn, setCursorColumn] = useState(bot?.cursorColumn ?? "");
+  const [sources, setSources] = useState<SourceDraft[]>(() =>
+    bot
+      ? bot.sources.map(({ id, title, dbKey, tableName, columns, columnLabels, cursorColumn }, key) => ({
+          key,
+          id,
+          title,
+          dbKey,
+          tableName,
+          columns,
+          columnLabels,
+          cursorColumn,
+        }))
+      : [emptySource(0, null)]
+  );
+  const nextKey = useRef(sources.length);
   const [intervalSec, setIntervalSec] = useState(bot?.intervalSec ?? BOT_LIMITS.intervalSec.default);
   const [maxPerCycle, setMaxPerCycle] = useState(bot?.maxPerCycle ?? BOT_LIMITS.maxPerCycle.default);
+  const [mergeCards, setMergeCards] = useState(bot?.mergeCards ?? true);
+  const [cardStyle, setCardStyle] = useState<CardStyle>(bot?.cardStyle ?? DEFAULT_CARD_STYLE);
+  const [showPreview, setShowPreview] = useState(false);
   const [enabled, setEnabled] = useState(bot?.enabled ?? true);
 
-  const [tables, setTables] = useState<DbTable[] | null>(null);
-  const [schemaError, setSchemaError] = useState<string | null>(null);
-  const [tableSearch, setTableSearch] = useState("");
-  const [columnSearch, setColumnSearch] = useState("");
+  // Danh sách bảng theo từng database, tải 1 lần rồi dùng chung cho mọi mục
+  const [schemas, setSchemas] = useState<Partial<Record<DbKey, SchemaState>>>({});
+  const requested = useRef(new Set<DbKey>());
   const [busy, setBusy] = useState<"save" | "test" | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
+  const loadSchema = useCallback(async (dbKey: DbKey) => {
+    requested.current.add(dbKey);
+    setSchemas((prev) => ({ ...prev, [dbKey]: undefined }));
+    let state: SchemaState;
+    try {
+      const res = await fetch(`/api/db/schema?db=${dbKey}`, { cache: "no-store" });
+      const data: { tables?: DbTable[]; error?: { message: string } } = await res.json();
+      state = data.tables ? { tables: data.tables } : { error: data.error?.message ?? "Không đọc được danh sách bảng." };
+    } catch (e) {
+      state = { error: "Không gọi được API: " + (e as Error).message };
+    }
+    setSchemas((prev) => ({ ...prev, [dbKey]: state }));
+  }, []);
+
   useEffect(() => {
-    if (!dbKey) return;
-    let cancelled = false; // bỏ kết quả cũ nếu người dùng đổi database trong lúc đang tải
-    setTables(null);
-    setSchemaError(null);
-    fetch(`/api/db/schema?db=${dbKey}`, { cache: "no-store" })
-      .then((res) => res.json())
-      .then((data: { tables?: DbTable[]; error?: { message: string } }) => {
-        if (cancelled) return;
-        if (data.tables) setTables(data.tables);
-        else setSchemaError(data.error?.message ?? "Không đọc được danh sách bảng.");
-      })
-      .catch((e: Error) => {
-        if (!cancelled) setSchemaError("Không gọi được API: " + e.message);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [dbKey]);
+    for (const { dbKey } of sources) {
+      if (dbKey && !requested.current.has(dbKey)) loadSchema(dbKey);
+    }
+  }, [sources, loadSchema]);
 
-  const table = tables?.find((t) => t.name === tableName);
-  const visibleTables = (tables ?? []).filter(
-    (t) => t.name === tableName || t.name.toLowerCase().includes(tableSearch.trim().toLowerCase())
-  );
-  const visibleColumns = (table?.columns ?? []).filter((c) =>
-    c.name.toLowerCase().includes(columnSearch.trim().toLowerCase())
-  );
-  const cursorInfo = table?.columns.find((c) => c.name === cursorColumn);
-
-  function chooseTable(next: string) {
-    const nextTable = tables?.find((t) => t.name === next);
-    setTableName(next);
-    setColumns([]);
-    setColumnSearch("");
-    setCursorColumn(nextTable ? guessCursor(nextTable) : "");
+  function updateSource(key: number, patch: Partial<SourceDraft>) {
+    setSources((prev) => prev.map((s) => (s.key === key ? { ...s, ...patch } : s)));
   }
 
-  function chooseDb(next: DbKey) {
-    if (next === dbKey) return;
-    setDbKey(next);
-    setTableSearch("");
-    chooseTable("");
+  function addSource() {
+    // Chọn sẵn database của bảng cuối vì thường thêm nhiều bảng cùng database
+    const lastDb = sources[sources.length - 1]?.dbKey ?? null;
+    setSources([...sources, emptySource(nextKey.current++, lastDb)]);
   }
 
-  /** Luôn giữ thứ tự cột theo bảng để tin nhắn dễ đọc */
-  function setColumnsInOrder(names: Set<string>) {
-    setColumns((table?.columns ?? []).map((c) => c.name).filter((n) => names.has(n)));
-  }
+  const updateStyle = (patch: Partial<CardStyle>) => setCardStyle((prev) => ({ ...prev, ...patch }));
 
-  function toggleColumn(column: string) {
-    const next = new Set(columns);
-    if (!next.delete(column)) next.add(column);
-    setColumnsInOrder(next);
-  }
+  // Chỉ xem trước các bảng đã nhập đủ
+  const readySources = sources.filter((s) => missingInSource(s).length === 0);
+  const previewRequest = readySources.length
+    ? JSON.stringify({ action: "preview", name, sources: readySources.map(toPayload), mergeCards, cardStyle })
+    : null;
 
   const missing = [
     !name.trim() && "tên bot",
     !webhookUrl.trim() && !bot?.hasWebhook && "URL webhook",
-    !dbKey && "database",
-    !tableName && "bảng",
-    columns.length === 0 && "cột cần gửi",
-    !cursorColumn && "cột nhận biết dữ liệu mới",
+    ...sources.map((s, i) => missingInSource(s).length > 0 && `thông tin bảng ${i + 1}`),
   ].filter(Boolean);
+  const blocked = !!busy || missing.length > 0;
 
   async function submit(kind: "save" | "test") {
     setBusy(kind);
@@ -117,12 +135,11 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
           id: bot?.id,
           name,
           webhookUrl: webhookUrl.trim() || undefined,
-          dbKey,
-          tableName,
-          columns,
-          cursorColumn,
+          sources: sources.map(toPayload),
+          cardStyle,
           intervalSec,
           maxPerCycle,
+          mergeCards,
           enabled,
         }),
       });
@@ -177,135 +194,164 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
       </div>
 
       <div className={styles.field}>
-        <span className={styles.label}>3. Database</span>
-        <div className={styles.chips} style={{ marginTop: 0 }}>
-          {DATABASES.map((d) => (
-            <button
-              key={d.key}
-              type="button"
-              className={`${styles.chip} ${d.key === dbKey ? styles.chipOn : ""}`}
-              aria-pressed={d.key === dbKey}
-              onClick={() => chooseDb(d.key)}
-            >
-              {d.name}
-            </button>
-          ))}
-        </div>
-        {schemaError && <div className={styles.error}>{schemaError}</div>}
+        <span className={styles.label}>
+          3. Các bảng cần theo dõi ({sources.length}/{BOT_LIMITS.sources})
+        </span>
+        {sources.map((s, i) => (
+          <SourceEditor
+            key={s.key}
+            index={i}
+            source={s}
+            schema={s.dbKey ? schemas[s.dbKey] : undefined}
+            usedTables={sources.filter((o) => o.key !== s.key && o.dbKey === s.dbKey).map((o) => o.tableName)}
+            canRemove={sources.length > 1}
+            onChange={(patch) => updateSource(s.key, patch)}
+            onRemove={() => setSources(sources.filter((o) => o.key !== s.key))}
+            onReloadSchema={() => s.dbKey && loadSchema(s.dbKey)}
+          />
+        ))}
+        <button
+          type="button"
+          className={own.addSource}
+          disabled={sources.length >= BOT_LIMITS.sources}
+          onClick={addSource}
+        >
+          ＋ Thêm bảng
+        </button>
       </div>
 
-      {dbKey && !schemaError && (
-        <div className={styles.field}>
-          <label className={styles.label} htmlFor="bot-table">
-            4. Bảng
-          </label>
-          {!tables ? (
-            <div className={styles.sub}>Đang tải danh sách bảng...</div>
-          ) : (
-            <div className={styles.row}>
-              <input
-                className={styles.input}
-                type="search"
-                value={tableSearch}
-                placeholder="Lọc tên bảng..."
-                aria-label="Lọc tên bảng"
-                onChange={(e) => setTableSearch(e.target.value)}
-              />
-              <select id="bot-table" className={styles.input} value={tableName} onChange={(e) => chooseTable(e.target.value)}>
-                <option value="">-- Chọn bảng ({visibleTables.length}) --</option>
-                {/* Bảng đã lưu nhưng không còn trong database */}
-                {tableName && !table && <option value={tableName}>{tableName} (không tìm thấy)</option>}
-                {visibleTables.map((t) => (
-                  <option key={t.name} value={t.name}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
+      {sources.length > 1 && (
+        <div className={styles.field} role="radiogroup" aria-label="Cách gửi khi có nhiều bảng">
+          <span className={styles.label}>4. Cách gửi khi có nhiều bảng</span>
+          <div className={styles.checks}>
+            <label>
+              <input type="radio" name="merge-cards" checked={mergeCards} onChange={() => setMergeCards(true)} />
+              Gộp: các bảng nằm chung 1 card
+            </label>
+            <label>
+              <input type="radio" name="merge-cards" checked={!mergeCards} onChange={() => setMergeCards(false)} />
+              Tách: mỗi bảng 1 card
+            </label>
+          </div>
+          {mergeCards && (
+            <div className={styles.sub}>
+              Card gồm các bảng có dữ liệu mới trong cùng một lượt quét. Muốn ít card hơn, hãy tăng chu kỳ quét ở phần Tùy chọn
+              thêm (VD: 300 giây = tối đa khoảng 1 card mỗi 5 phút).
             </div>
           )}
         </div>
       )}
 
-      {table && (
-        <>
-          <div className={styles.field}>
-            <span className={styles.label}>
-              5. Cột cần gửi (đã chọn {columns.length}/{table.columns.length}, tối đa {BOT_LIMITS.columns})
-            </span>
-            <div className={own.toolbar}>
-              <input
-                className={styles.input}
-                type="search"
-                value={columnSearch}
-                placeholder="Lọc tên cột..."
-                aria-label="Lọc tên cột"
-                onChange={(e) => setColumnSearch(e.target.value)}
-              />
+      <div className={styles.field}>
+        <span className={styles.label}>{sources.length > 1 ? 5 : 4}. Thiết kế card</span>
+        <div className={own.source} style={{ marginTop: 0 }}>
+          <span className={styles.label}>Kiểu hiển thị dữ liệu</span>
+          <div className={styles.chips} style={{ marginBottom: 14 }}>
+            {CARD_LAYOUTS.map((l) => (
               <button
+                key={l.key}
                 type="button"
-                className={styles.linkBtnInline}
-                onClick={() => setColumnsInOrder(new Set([...columns, ...visibleColumns.map((c) => c.name)]))}
+                className={`${styles.chip} ${cardStyle.layout === l.key ? styles.chipOn : ""}`}
+                aria-pressed={cardStyle.layout === l.key}
+                onClick={() => updateStyle({ layout: l.key })}
               >
-                Chọn các cột đang hiện
+                {l.label}
               </button>
-              <button type="button" className={styles.linkBtnInline} onClick={() => setColumns([])}>
-                Bỏ chọn
+            ))}
+          </div>
+          {cardStyle.layout === "scroll" && (
+            <div className={styles.sub} style={{ marginBottom: 14 }}>
+              Trong Power Automate, thay bước đăng card của flow bằng <b>Post message in a chat or channel</b>, ô Message nhập
+              biểu thức <code>{"triggerBody()?['html']"}</code>. Chưa chỉnh flow thì Teams vẫn nhận card tự động. Flow đã chỉnh
+              luôn đăng bảng kéo ngang, dù chọn kiểu nào ở trên.
+            </div>
+          )}
+
+          <span className={styles.label}>Màu đầu card và hàng tiêu đề</span>
+          <div className={styles.chips}>
+            {HEADER_COLORS.map((c) => (
+              <button
+                key={c.key}
+                type="button"
+                className={`${styles.chip} ${cardStyle.headerColor === c.key ? styles.chipOn : ""}`}
+                aria-pressed={cardStyle.headerColor === c.key}
+                onClick={() => updateStyle({ headerColor: c.key })}
+              >
+                <span className={own.swatch} style={{ background: SWATCH[c.key] }} aria-hidden />
+                {c.label}
               </button>
-            </div>
-            <div className={`${styles.fieldGrid} ${own.columnList}`}>
-              {visibleColumns.map((c) => (
-                <label key={c.name} className={styles.fieldOption}>
-                  <input type="checkbox" checked={columns.includes(c.name)} onChange={() => toggleColumn(c.name)} />
-                  <span>
-                    {c.name}
-                    <code className={styles.colName}>{c.type}</code>
-                  </span>
-                </label>
-              ))}
-            </div>
-            {columns.length > BOT_LIMITS.readableColumns && (
-              <div className={own.warn}>
-                Tin nhắn hiển thị dạng bảng. Nên chọn tối đa {BOT_LIMITS.readableColumns} cột, nếu không tên cột
-                dài có thể bị cắt thành &quot;…&quot; trên Teams.
-              </div>
-            )}
+            ))}
           </div>
 
-          <div className={styles.field}>
-            <label className={styles.label} htmlFor="bot-cursor">
-              6. Cột nhận biết dữ liệu mới
-            </label>
-            <select
-              id="bot-cursor"
-              className={styles.input}
-              value={cursorColumn}
-              onChange={(e) => setCursorColumn(e.target.value)}
-            >
-              <option value="">-- Chọn cột --</option>
-              {table.columns
-                .filter((c) => isCursorType(c.type))
-                .map((c) => (
-                  <option key={c.name} value={c.name}>
-                    {c.name} ({c.type})
-                  </option>
-                ))}
-            </select>
-            <div className={styles.sub}>
-              Bot gửi các bản ghi có giá trị cột này lớn hơn lần gửi trước. Thường là ID tự tăng (được chọn sẵn nếu có) hoặc
-              thời gian tạo.
+          <div className={styles.row}>
+            <div className={styles.field}>
+              <label className={styles.label} htmlFor="card-subtitle">
+                Dòng phụ dưới tên bot (bỏ trống = không hiện)
+              </label>
+              <input
+                id="card-subtitle"
+                className={styles.input}
+                value={cardStyle.subtitle}
+                maxLength={BOT_LIMITS.cardText}
+                placeholder="VD: Chuyền Laser 1"
+                onChange={(e) => updateStyle({ subtitle: e.target.value })}
+              />
             </div>
-            {cursorInfo && isDateType(cursorInfo.type) && (
-              <div className={own.warn}>
-                Cột ngày giờ có thể sót bản ghi nếu nhiều dòng được ghi cùng một thời điểm hoặc ghi trễ. Nên dùng ID tự tăng nếu
-                bảng có.
-              </div>
-            )}
-            {cursorInfo && !cursorInfo.key && (
-              <div className={own.warn}>Cột này chưa có index: nếu bảng lớn, mỗi lượt quét sẽ chậm. Nên tăng chu kỳ quét.</div>
-            )}
+            <div className={styles.field}>
+              <label className={styles.label} htmlFor="card-footer">
+                Ghi chú cuối card (bỏ trống = không hiện)
+              </label>
+              <input
+                id="card-footer"
+                className={styles.input}
+                value={cardStyle.footer}
+                maxLength={BOT_LIMITS.cardText}
+                placeholder="VD: Có lỗi vui lòng báo bộ phận PE"
+                onChange={(e) => updateStyle({ footer: e.target.value })}
+              />
+            </div>
           </div>
-        </>
-      )}
+
+          <div className={styles.checks} style={{ marginTop: 14 }}>
+            <label>
+              <input
+                type="checkbox"
+                checked={cardStyle.showCount}
+                onChange={(e) => updateStyle({ showCount: e.target.checked })}
+              />
+              Hiện số bảng, số dòng
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={cardStyle.showTime}
+                onChange={(e) => updateStyle({ showTime: e.target.checked })}
+              />
+              Hiện giờ gửi
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={cardStyle.gridLines}
+                onChange={(e) => updateStyle({ gridLines: e.target.checked })}
+              />
+              Kẻ ô trong bảng
+            </label>
+          </div>
+
+          <div style={{ marginTop: 14 }}>
+            <button
+              type="button"
+              className={own.addSource}
+              aria-expanded={showPreview}
+              onClick={() => setShowPreview(!showPreview)}
+            >
+              {showPreview ? "Ẩn xem trước" : "Xem trước card"}
+            </button>
+            {showPreview && <CardPreview request={previewRequest} scroll={cardStyle.layout === "scroll"} />}
+          </div>
+        </div>
+      </div>
 
       <details className={own.advanced}>
         <summary>Tùy chọn thêm (có sẵn mặc định)</summary>
@@ -326,7 +372,7 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
           </div>
           <div className={styles.field}>
             <label className={styles.label} htmlFor="bot-max">
-              Số dòng tối đa / lượt quét
+              Số dòng tối đa / lượt quét (mỗi bảng)
             </label>
             <input
               id="bot-max"
@@ -350,11 +396,11 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
       {missing.length > 0 && <div className={styles.sub}>Còn thiếu: {missing.join(", ")}.</div>}
 
       <div className={styles.actions}>
-        <button type="button" className={styles.button} disabled={!!busy || missing.length > 0} onClick={() => submit("save")}>
+        <button type="button" className={styles.button} disabled={blocked} onClick={() => submit("save")}>
           {busy === "save" ? "Đang lưu..." : bot ? "Lưu thay đổi" : "Tạo bot"}
         </button>
-        <button type="button" className={styles.buttonAlt} disabled={!!busy || missing.length > 0} onClick={() => submit("test")}>
-          {busy === "test" ? "Đang gửi..." : "Gửi thử bản ghi mới nhất"}
+        <button type="button" className={styles.buttonAlt} disabled={blocked} onClick={() => submit("test")}>
+          {busy === "test" ? "Đang gửi..." : `Gửi thử bản ghi mới nhất (${mergeCards ? 1 : sources.length} card)`}
         </button>
         <button type="button" className={styles.buttonAlt} disabled={!!busy} onClick={onCancel}>
           Hủy

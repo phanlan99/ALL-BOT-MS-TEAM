@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { parseBotId, parseBotInput } from "@/lib/automate-bots/parse";
-import { clearBotError, runBot, sendTest } from "@/lib/automate-bots/scheduler";
-import { getBot, resetCursor } from "@/lib/automate-bots/store";
+import { buildPreview, clearBotErrors, runBot, sendTest } from "@/lib/automate-bots/scheduler";
+import { BOT_LIMITS, DEFAULT_CARD_STYLE } from "@/lib/automate-bots/shared";
+import { getBot, resetCursors } from "@/lib/automate-bots/store";
 import { validateWebhookUrl } from "@/lib/teams-bot/config";
 
 export const runtime = "nodejs";
@@ -9,7 +10,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * POST /api/automate-bots/action
- *  - { action: "test", id?, ...form }  : gửi thử bản ghi mới nhất theo form đang nhập (kể cả chưa lưu)
+ *  - { action: "preview", ...form }     : trả về nội dung card để xem trước, không gửi lên Teams
+ *  - { action: "test", id?, ...form }  : gửi thử bản ghi mới nhất của từng bảng theo form đang nhập (kể cả chưa lưu)
  *  - { action: "run-now", id }         : quét ngay 1 lượt
  *  - { action: "reset-cursor", id }    : bỏ qua dữ liệu đang chờ
  */
@@ -18,27 +20,27 @@ export async function POST(req: Request) {
     const body = await req.json();
     const id = parseBotId(body.id);
 
-    if (body.action === "test") {
+    if (body.action === "test" || body.action === "preview") {
       const input = parseBotInput(body);
+      const sources = input.sources ?? [];
+      if (sources.length === 0) throw new Error("Phải có ít nhất 1 bảng.");
+      if (sources.length > BOT_LIMITS.sources) throw new Error(`Tối đa ${BOT_LIMITS.sources} bảng.`);
+      const sample = {
+        design: { name: input.name?.trim() || "Tên bot", cardStyle: input.cardStyle ?? DEFAULT_CARD_STYLE },
+        sources,
+        mergeCards: input.mergeCards ?? true,
+      };
+      if (body.action === "preview") return NextResponse.json(await buildPreview(sample));
+
       const saved = id == null ? null : await getBot(id);
       const url = input.webhookUrl?.trim() || saved?.webhookUrl;
       if (!url) throw new Error("Chưa có URL webhook.");
       const urlError = validateWebhookUrl(url);
       if (urlError) throw new Error(urlError);
 
-      const log = await sendTest(
-        url,
-        input.name?.trim() || "Bot chưa đặt tên",
-        {
-          dbKey: input.dbKey ?? "dnc",
-          tableName: input.tableName ?? "",
-          columns: input.columns ?? [],
-          cursorColumn: input.cursorColumn ?? "",
-        },
-        saved?.id
-      );
-      if (!log.ok) throw new Error(`Gửi thử thất bại: ${log.error ?? "không rõ"}`);
-      return NextResponse.json({ message: `Đã gửi thử (${log.ms} ms). Kiểm tra kênh Teams.` });
+      const { sent, errors } = await sendTest(url, sample, saved?.id);
+      if (errors.length) throw new Error(`Đã gửi thử ${sent} card. Lỗi: ${errors.join(" | ")}`);
+      return NextResponse.json({ message: `Đã gửi thử ${sent} card. Kiểm tra kênh Teams.` });
     }
 
     if (id == null) throw new Error("Thiếu id bot.");
@@ -52,9 +54,9 @@ export async function POST(req: Request) {
     }
 
     if (body.action === "reset-cursor") {
-      const cursor = await resetCursor(id);
-      clearBotError(id);
-      return NextResponse.json({ message: `Đã bỏ qua dữ liệu chờ. Mốc mới: ${cursor}.` });
+      await resetCursors(id);
+      clearBotErrors(id);
+      return NextResponse.json({ message: "Đã bỏ qua dữ liệu chờ của tất cả các bảng." });
     }
 
     throw new Error("action không hợp lệ.");

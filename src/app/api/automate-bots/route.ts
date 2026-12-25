@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { parseBotId, parseBotInput } from "@/lib/automate-bots/parse";
-import { clearBotError, forgetBot, startAutomateBots, toPublicBot } from "@/lib/automate-bots/scheduler";
+import { clearBotErrors, forgetBot, startAutomateBots, toPublicBot } from "@/lib/automate-bots/scheduler";
 import { deleteBot, listBots, saveBot } from "@/lib/automate-bots/store";
 
 export const runtime = "nodejs";
@@ -35,7 +35,7 @@ export async function PUT(req: Request) {
     const id = parseBotId(body.id);
     if (id == null) throw new Error("Thiếu id bot.");
     await saveBot(id, parseBotInput(body));
-    clearBotError(id);
+    clearBotErrors(id);
     return NextResponse.json({ id });
   } catch (e) {
     return fail(e, 400);

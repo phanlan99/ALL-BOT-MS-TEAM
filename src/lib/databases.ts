@@ -10,3 +10,5 @@ export const DATABASES: { key: DbKey; name: string; passwordEnv: string }[] = [
   { key: "laser", name: "NewLaserMarking", passwordEnv: "LASER_DB_PASSWORD" },
   { key: "press", name: "PressAMRFY26", passwordEnv: "PRESS_DB_PASSWORD" },
 ];
+
+export const getDbName = (key: DbKey) => DATABASES.find((d) => d.key === key)?.name ?? key;

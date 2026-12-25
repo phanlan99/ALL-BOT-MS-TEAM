@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { PublicBot } from "@/lib/automate-bots/shared";
-import { DATABASES } from "@/lib/databases";
+import { getDbName } from "@/lib/databases";
 import styles from "../cau-hinh/teams-bot-config.module.css";
 import own from "./automate-bots.module.css";
 import BotForm from "./bot-form";
@@ -145,19 +145,20 @@ type BotCardProps = {
 
 function BotCard({ bot, busy, onToggle, onEdit, onRun, onSkip, onDelete }: BotCardProps) {
   const { status } = bot;
-  const state = !bot.enabled ? "idle" : status.lastError ? "fail" : "ok";
-  const dbName = DATABASES.find((d) => d.key === bot.dbKey)?.name ?? bot.dbKey;
+  const hasError = !!status.lastError || bot.sources.some((s) => status.sourceErrors[s.id]);
+  const state = !bot.enabled ? "idle" : hasError ? "fail" : "ok";
 
   return (
     <div className={styles.card}>
       <div className={styles.header}>
         <div>
           <div className={styles.title}>{bot.name}</div>
-          <div className={styles.sub}>
-            {dbName} → {bot.tableName}
-          </div>
-          <div className={styles.sub}>Cột gửi: {bot.columns.join(", ")}</div>
           <div className={styles.sub}>Webhook: {bot.webhookMasked}</div>
+          {bot.sources.length > 1 && (
+            <div className={styles.sub}>
+              Cách gửi: {bot.mergeCards ? `Gộp ${bot.sources.length} bảng vào 1 card` : "Tách mỗi bảng 1 card"}
+            </div>
+          )}
         </div>
         <span className={`${styles.status} ${styles[state]}`}>
           {state === "ok" && "● Đang hoạt động"}
@@ -168,8 +169,25 @@ function BotCard({ bot, busy, onToggle, onEdit, onRun, onSkip, onDelete }: BotCa
 
       {bot.enabled && status.lastError && <div className={styles.error}>{status.lastError}</div>}
 
+      {bot.sources.map((s) => (
+        <div key={s.id} className={own.source}>
+          <b>
+            {getDbName(s.dbKey)} · {s.tableName}
+          </b>
+          {s.title && <div className={styles.sub}>Tiêu đề: {s.title}</div>}
+          <div className={styles.sub}>
+            {s.columns.length} cột: {s.columns.join(", ")}
+          </div>
+          {bot.enabled && (
+            <div className={styles.sub}>
+              Đã gửi đến {s.cursorColumn} = {s.lastCursor ?? "-"}
+            </div>
+          )}
+          {bot.enabled && status.sourceErrors[s.id] && <div className={styles.error}>{status.sourceErrors[s.id]}</div>}
+        </div>
+      ))}
+
       <div className={styles.grid}>
-        <Stat label={`Mốc đã xử lý (${bot.cursorColumn})`} value={bot.lastCursor ?? "-"} />
         <Stat label={`Lần quét gần nhất (mỗi ${bot.intervalSec} giây)`} value={fmt(status.lastRunAt)} />
         <Stat label="Lần gửi thành công" value={fmt(status.lastSuccessAt)} />
         <Stat label="Số dòng đã gửi / Lần lỗi (từ lúc khởi động)" value={`${status.sentCount} / ${status.failCount}`} />
@@ -205,7 +223,8 @@ function BotCard({ bot, busy, onToggle, onEdit, onRun, onSkip, onDelete }: BotCa
               <thead>
                 <tr>
                   <th>Thời gian</th>
-                  <th>{bot.cursorColumn}</th>
+                  <th>Bảng</th>
+                  <th>Mốc</th>
                   <th>Kết quả</th>
                 </tr>
               </thead>
@@ -213,13 +232,14 @@ function BotCard({ bot, busy, onToggle, onEdit, onRun, onSkip, onDelete }: BotCa
                 {status.logs.map((log, i) => (
                   <tr key={i}>
                     <td>{fmt(log.at)}</td>
+                    <td>{log.source}</td>
                     <td>
                       {log.cursor ?? "-"}
-                      {log.rows != null && log.rows > 1 && ` (${log.rows} dòng)`}
+                      {log.rows > 1 && ` (${log.rows} dòng)`}
                       {log.test && <span className={styles.tag}>THỬ</span>}
                     </td>
                     <td className={log.ok ? styles.cellOk : styles.cellFail} title={log.error}>
-                      {log.ok ? `OK (${log.ms} ms)` : `Lỗi: ${log.error ?? ""}`}
+                      {log.ok ? `Flow đã nhận (${log.ms} ms)` : `Lỗi: ${log.error ?? ""}`}
                     </td>
                   </tr>
                 ))}

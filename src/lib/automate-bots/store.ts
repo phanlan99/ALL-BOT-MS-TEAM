@@ -1,20 +1,58 @@
-import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { getPool, isDbKey } from "../db-pool";
 import { validateWebhookUrl } from "../teams-bot/config";
-import { BOT_LIMITS, type AutomateBot, type BotInput } from "./shared";
+import {
+  BOT_LIMITS,
+  DEFAULT_CARD_STYLE,
+  toCardStyle,
+  toColumnLabels,
+  type AutomateBot,
+  type BotInput,
+  type SavedSource,
+  type SourceInput,
+} from "./shared";
 import { getLatestCursor, validateSource } from "./source";
 
 /**
- * Danh sách bot của trang /automate-msteam – lưu trong bảng `dnc_automate_bots` (database DncControl).
+ * Danh sách bot của trang /automate-msteam, lưu trong database DncControl:
+ *  - dnc_automate_bots        : thông tin chung (tên, webhook, chu kỳ...)
+ *  - dnc_automate_bot_sources : các bảng mà bot theo dõi (1 bot nhiều bảng)
  * Webhook URL chỉ đọc/ghi phía server, KHÔNG trả nguyên văn về trình duyệt.
  */
-const TABLE = "dnc_automate_bots";
-const g = globalThis as unknown as { _automateBotsTableReady?: boolean };
+const BOTS = "dnc_automate_bots";
+const SOURCES = "dnc_automate_bot_sources";
+// Đổi số phiên bản trong tên khi createTables() thay đổi, để dev hot-reload chạy lại bước cập nhật bảng
+const g = globalThis as unknown as { _automateBotsSchemaV4?: Promise<void> };
 
-async function ensureTable() {
-  if (g._automateBotsTableReady) return;
+async function inTransaction<T>(work: (conn: PoolConnection) => Promise<T>): Promise<T> {
+  const conn = await getPool().getConnection();
+  try {
+    await conn.beginTransaction();
+    const result = await work(conn);
+    await conn.commit();
+    return result;
+  } catch (e) {
+    await conn.rollback().catch(() => {});
+    throw e;
+  } finally {
+    conn.release();
+  }
+}
+
+async function addColumnIfMissing(table: string, column: string, definition: string) {
+  const [found] = await getPool().query<RowDataPacket[]>(
+    `SELECT 1 FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+    [table, column]
+  );
+  if (found.length === 0) await getPool().query(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+}
+
+async function createTables() {
+  // Các cột db_key, table_name, columns_json, cursor_column, last_cursor là của phiên bản
+  // 1 bot 1 bảng; giữ lại để không phải sửa bảng đã tạo, bot mới để trống.
   await getPool().query(`
-    CREATE TABLE IF NOT EXISTS ${TABLE} (
+    CREATE TABLE IF NOT EXISTS ${BOTS} (
       id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
       name VARCHAR(100) NOT NULL,
       enabled TINYINT(1) NOT NULL DEFAULT 0,
@@ -29,52 +67,171 @@ async function ensureTable() {
       updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB CHARACTER SET utf8mb4 COMMENT 'Bot trang AutoMate MSTeam'
   `);
-  g._automateBotsTableReady = true;
+  await getPool().query(`
+    CREATE TABLE IF NOT EXISTS ${SOURCES} (
+      id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      bot_id INT NOT NULL,
+      sort_order INT NOT NULL DEFAULT 0,
+      db_key VARCHAR(20) NOT NULL,
+      table_name VARCHAR(64) NOT NULL,
+      columns_json TEXT NOT NULL,
+      cursor_column VARCHAR(64) NOT NULL,
+      last_cursor VARCHAR(64) NULL,
+      KEY idx_bot (bot_id)
+    ) ENGINE=InnoDB CHARACTER SET utf8mb4 COMMENT 'Các bảng mà bot AutoMate MSTeam theo dõi'
+  `);
+
+  // Cột thêm ở các phiên bản sau. merge_cards mặc định 0 = giữ cách gửi cũ của bot đã có.
+  await addColumnIfMissing(BOTS, "merge_cards", "TINYINT(1) NOT NULL DEFAULT 0 AFTER max_per_cycle");
+  await addColumnIfMissing(SOURCES, "title", "VARCHAR(100) NOT NULL DEFAULT '' AFTER sort_order");
+  await addColumnIfMissing(BOTS, "card_style", "TEXT NULL AFTER merge_cards");
+  await addColumnIfMissing(SOURCES, "column_labels", "TEXT NULL AFTER columns_json");
+
+  // Chuyển bot phiên bản cũ sang bảng mới, giữ nguyên mốc đang chạy.
+  // Xóa last_cursor cũ để tiến trình còn chạy mã cũ (nếu có) ngừng gửi, tránh gửi trùng.
+  await inTransaction(async (conn) => {
+    const [old] = await conn.query<RowDataPacket[]>(
+      `SELECT * FROM ${BOTS} b
+        WHERE b.db_key <> '' AND NOT EXISTS (SELECT 1 FROM ${SOURCES} s WHERE s.bot_id = b.id)
+        FOR UPDATE`
+    );
+    for (const b of old) {
+      await conn.query(`INSERT INTO ${SOURCES} SET ?`, [
+        {
+          bot_id: b.id,
+          db_key: b.db_key,
+          table_name: b.table_name,
+          columns_json: b.columns_json,
+          cursor_column: b.cursor_column,
+          last_cursor: b.last_cursor,
+        },
+      ]);
+      await conn.query(`UPDATE ${BOTS} SET last_cursor = NULL WHERE id = ?`, [b.id]);
+    }
+  });
 }
 
-function parseColumns(json: unknown): string[] {
+/** Chỉ chạy 1 lần / process; lỗi thì lần gọi sau thử lại */
+function ensureTables(): Promise<void> {
+  return (g._automateBotsSchemaV4 ??= createTables().catch((e) => {
+    g._automateBotsSchemaV4 = undefined;
+    throw e;
+  }));
+}
+
+/** null / JSON hỏng → null */
+function parseJson(json: unknown): unknown {
   try {
-    const value: unknown = JSON.parse(String(json));
-    return Array.isArray(value) ? value.map(String) : [];
+    return JSON.parse(String(json));
   } catch {
-    return [];
+    return null;
   }
 }
 
-function toBot(r: RowDataPacket): AutomateBot {
+function parseColumns(json: unknown): string[] {
+  const value = parseJson(json);
+  return Array.isArray(value) ? value.map(String) : [];
+}
+
+function toSource(r: RowDataPacket): SavedSource {
   const dbKey = String(r.db_key);
-  if (!isDbKey(dbKey)) throw new Error(`Bot "${r.name}" dùng database không còn hỗ trợ: ${dbKey}`);
+  if (!isDbKey(dbKey)) throw new Error(`Bảng "${r.table_name}" dùng database không còn hỗ trợ: ${dbKey}`);
+  const columns = parseColumns(r.columns_json);
+  return {
+    id: Number(r.id),
+    title: String(r.title ?? ""),
+    dbKey,
+    tableName: String(r.table_name),
+    columns,
+    columnLabels: toColumnLabels(parseJson(r.column_labels), columns),
+    cursorColumn: String(r.cursor_column),
+    lastCursor: r.last_cursor ?? null,
+  };
+}
+
+function toBot(r: RowDataPacket, sourceRows: RowDataPacket[]): AutomateBot {
   return {
     id: Number(r.id),
     name: String(r.name),
     enabled: Number(r.enabled) === 1,
     webhookUrl: String(r.webhook_url),
-    dbKey,
-    tableName: String(r.table_name),
-    columns: parseColumns(r.columns_json),
-    cursorColumn: String(r.cursor_column),
     intervalSec: Number(r.interval_sec),
     maxPerCycle: Number(r.max_per_cycle),
-    lastCursor: r.last_cursor ?? null,
+    mergeCards: Number(r.merge_cards) === 1,
+    cardStyle: toCardStyle(parseJson(r.card_style)),
+    sources: sourceRows.filter((s) => s.bot_id === r.id).map(toSource),
   };
 }
 
 export async function listBots(): Promise<AutomateBot[]> {
-  await ensureTable();
-  const [rows] = await getPool().query<RowDataPacket[]>(`SELECT * FROM ${TABLE} ORDER BY id`);
-  return rows.map(toBot);
+  await ensureTables();
+  const [bots] = await getPool().query<RowDataPacket[]>(`SELECT * FROM ${BOTS} ORDER BY id`);
+  const [sources] = await getPool().query<RowDataPacket[]>(`SELECT * FROM ${SOURCES} ORDER BY sort_order, id`);
+  return bots.map((b) => toBot(b, sources));
 }
 
 export async function getBot(id: number): Promise<AutomateBot | null> {
-  await ensureTable();
-  const [rows] = await getPool().query<RowDataPacket[]>(`SELECT * FROM ${TABLE} WHERE id = ?`, [id]);
-  return rows[0] ? toBot(rows[0]) : null;
+  await ensureTables();
+  const [bots] = await getPool().query<RowDataPacket[]>(`SELECT * FROM ${BOTS} WHERE id = ?`, [id]);
+  if (!bots[0]) return null;
+  const [sources] = await getPool().query<RowDataPacket[]>(
+    `SELECT * FROM ${SOURCES} WHERE bot_id = ? ORDER BY sort_order, id`,
+    [id]
+  );
+  return toBot(bots[0], sources);
 }
 
 const clamp = (n: number, { min, max }: { min: number; max: number }) => Math.min(Math.max(Math.round(n), min), max);
 
+function checkSourceList(sources: SourceInput[]) {
+  if (sources.length === 0) throw new Error("Phải có ít nhất 1 bảng.");
+  if (sources.length > BOT_LIMITS.sources) throw new Error(`Mỗi bot theo dõi tối đa ${BOT_LIMITS.sources} bảng.`);
+  const seen = new Set<string>();
+  for (const s of sources) {
+    const key = `${s.dbKey}/${s.tableName}`;
+    if (seen.has(key)) throw new Error(`Bảng "${s.tableName}" bị chọn 2 lần trong cùng database.`);
+    seen.add(key);
+  }
+}
+
+type PlannedSource = SourceInput & {
+  /** id dòng đang lưu được giữ lại; undefined = thêm mới */
+  keepId?: number;
+  /** undefined = giữ mốc đang chạy */
+  lastCursor?: string | null;
+};
+
+/** Xác định mốc cho từng bảng trước khi ghi */
+async function planSource(
+  source: SourceInput,
+  cur: AutomateBot | null,
+  enabled: boolean,
+  validate: boolean
+): Promise<PlannedSource> {
+  // Đổi database / bảng / cột mốc thì coi như bảng mới
+  const kept = cur?.sources.find(
+    (s) =>
+      s.id === source.id &&
+      s.dbKey === source.dbKey &&
+      s.tableName === source.tableName &&
+      s.cursorColumn === source.cursorColumn
+  );
+  const planned: PlannedSource = { ...source, columns: [...new Set(source.columns)], keepId: kept?.id };
+
+  try {
+    if (validate) await validateSource(planned);
+    if (!enabled) planned.lastCursor = null;
+    // Bảng mới thêm hoặc bot vừa bật lại: bắt đầu từ dữ liệu mới nhất, không gửi dồn dữ liệu cũ
+    else if (!kept || !cur?.enabled || kept.lastCursor == null) planned.lastCursor = await getLatestCursor(planned);
+  } catch (e) {
+    throw new Error(`Bảng "${source.tableName || "(chưa chọn)"}": ${(e as Error).message}`);
+  }
+  return planned;
+}
+
 /** Tạo mới (id = null) hoặc cập nhật bot. Trường không truyền = giữ nguyên. Trả về id. */
 export async function saveBot(id: number | null, input: BotInput): Promise<number> {
+  await ensureTables();
   const cur = id == null ? null : await getBot(id);
   if (id != null && !cur) throw new Error("Bot không còn tồn tại.");
 
@@ -91,74 +248,87 @@ export async function saveBot(id: number | null, input: BotInput): Promise<numbe
   const webhookUrl = newUrl || cur?.webhookUrl || "";
   if (!webhookUrl) throw new Error("Chưa có URL webhook.");
 
-  const source = {
-    dbKey: input.dbKey ?? cur?.dbKey ?? "dnc",
-    tableName: input.tableName ?? cur?.tableName ?? "",
-    columns: [...new Set(input.columns ?? cur?.columns ?? [])],
-    cursorColumn: input.cursorColumn ?? cur?.cursorColumn ?? "",
-  };
   const enabled = input.enabled ?? cur?.enabled ?? false;
+  const sources: SourceInput[] = input.sources ?? cur?.sources ?? [];
+  checkSourceList(sources);
 
-  const cursorChanged =
-    !cur ||
-    cur.dbKey !== source.dbKey ||
-    cur.tableName !== source.tableName ||
-    cur.cursorColumn !== source.cursorColumn;
+  // Chỉ bật/tắt thì không cần kiểm tra lại bảng (vẫn tắt được khi database nguồn đang lỗi)
+  const validate = input.sources !== undefined;
+  const planned = await Promise.all(sources.map((s) => planSource(s, cur, enabled, validate)));
 
-  // Vừa bật lại hoặc đổi nguồn: lấy mốc mới nhất để không gửi dồn dữ liệu cũ.
-  // Đang tắt: xóa mốc. Còn lại: undefined = giữ mốc đang chạy.
-  let lastCursor: string | null | undefined;
-  if (!enabled) lastCursor = null;
-  else if (cursorChanged || !cur.enabled || cur.lastCursor == null) lastCursor = await getLatestCursor(source);
-
-  // Chỉ tắt bot thì không cần kiểm tra nguồn (vẫn tắt được khi database nguồn đang lỗi)
-  const onlyToggleOff = !enabled && !cursorChanged && input.columns === undefined;
-  if (!onlyToggleOff) await validateSource(source);
-
-  const row: Record<string, string | number | null> = {
+  const botRow = {
     name,
     enabled: enabled ? 1 : 0,
     webhook_url: webhookUrl,
-    db_key: source.dbKey,
-    table_name: source.tableName,
-    columns_json: JSON.stringify(source.columns),
-    cursor_column: source.cursorColumn,
     interval_sec: clamp(input.intervalSec ?? cur?.intervalSec ?? BOT_LIMITS.intervalSec.default, BOT_LIMITS.intervalSec),
     max_per_cycle: clamp(input.maxPerCycle ?? cur?.maxPerCycle ?? BOT_LIMITS.maxPerCycle.default, BOT_LIMITS.maxPerCycle),
+    merge_cards: (input.mergeCards ?? cur?.mergeCards ?? true) ? 1 : 0,
+    card_style: JSON.stringify(input.cardStyle ?? cur?.cardStyle ?? DEFAULT_CARD_STYLE),
   };
-  if (lastCursor !== undefined) row.last_cursor = lastCursor;
 
-  if (id == null) {
-    const [res] = await getPool().query<ResultSetHeader>(`INSERT INTO ${TABLE} SET ?`, [row]);
-    return res.insertId;
-  }
-  await getPool().query(`UPDATE ${TABLE} SET ? WHERE id = ?`, [row, id]);
-  return id;
+  return inTransaction(async (conn) => {
+    let botId = id;
+    if (botId == null) {
+      const legacy = { db_key: "", table_name: "", columns_json: "[]", cursor_column: "" };
+      const [res] = await conn.query<ResultSetHeader>(`INSERT INTO ${BOTS} SET ?`, [{ ...botRow, ...legacy }]);
+      botId = res.insertId;
+    } else {
+      await conn.query(`UPDATE ${BOTS} SET ? WHERE id = ?`, [botRow, botId]);
+      const keepIds = planned.flatMap((p) => p.keepId ?? []);
+      // id 0 không tồn tại: dùng để danh sách IN (...) không bao giờ rỗng
+      await conn.query(`DELETE FROM ${SOURCES} WHERE bot_id = ? AND id NOT IN (?)`, [botId, [0, ...keepIds]]);
+    }
+
+    for (const [order, p] of planned.entries()) {
+      const row: Record<string, string | number | null> = {
+        bot_id: botId,
+        sort_order: order,
+        title: p.title,
+        db_key: p.dbKey,
+        table_name: p.tableName,
+        columns_json: JSON.stringify(p.columns),
+        column_labels: JSON.stringify(p.columnLabels),
+        cursor_column: p.cursorColumn,
+      };
+      if (p.lastCursor !== undefined) row.last_cursor = p.lastCursor;
+      if (p.keepId == null) await conn.query(`INSERT INTO ${SOURCES} SET ?`, [row]);
+      else await conn.query(`UPDATE ${SOURCES} SET ? WHERE id = ?`, [row, p.keepId]);
+    }
+    return botId;
+  });
 }
 
 export async function deleteBot(id: number) {
-  await ensureTable();
-  await getPool().query(`DELETE FROM ${TABLE} WHERE id = ?`, [id]);
+  await ensureTables();
+  await inTransaction(async (conn) => {
+    await conn.query(`DELETE FROM ${SOURCES} WHERE bot_id = ?`, [id]);
+    await conn.query(`DELETE FROM ${BOTS} WHERE id = ?`, [id]);
+  });
 }
 
 /**
- * Dời mốc từ `from` sang `to`. Trả về false nếu mốc đã bị thay đổi trong lúc đang gửi
+ * Dời mốc của 1 bảng từ `from` sang `to`. Trả về false nếu mốc đã bị thay đổi trong lúc đang gửi
  * (người dùng vừa sửa / tắt / xóa bot) – khi đó lượt quét phải dừng, không ghi đè.
  */
-export async function moveCursor(id: number, from: string, to: string): Promise<boolean> {
+export async function moveCursor(sourceId: number, from: string, to: string): Promise<boolean> {
   const [res] = await getPool().query<ResultSetHeader>(
-    `UPDATE ${TABLE} SET last_cursor = ? WHERE id = ? AND last_cursor = ?`,
-    [to, id, from]
+    `UPDATE ${SOURCES} SET last_cursor = ? WHERE id = ? AND last_cursor = ?`,
+    [to, sourceId, from]
   );
   return res.affectedRows > 0;
 }
 
-/** Bỏ qua dữ liệu đang chờ: đặt mốc về bản ghi mới nhất */
-export async function resetCursor(id: number): Promise<string> {
+/** Bỏ qua dữ liệu đang chờ: đặt mốc của mọi bảng về bản ghi mới nhất */
+export async function resetCursors(id: number) {
   const bot = await getBot(id);
   if (!bot) throw new Error("Bot không còn tồn tại.");
   if (!bot.enabled) throw new Error("Bot đang tắt. Khi bật lại, bot tự bắt đầu từ dữ liệu mới nhất.");
-  const latest = await getLatestCursor(bot);
-  await getPool().query(`UPDATE ${TABLE} SET last_cursor = ? WHERE id = ? AND enabled = 1`, [latest, id]);
-  return latest;
+  const latest = await Promise.all(bot.sources.map((s) => getLatestCursor(s)));
+  for (const [i, s] of bot.sources.entries()) {
+    // last_cursor IS NOT NULL: không ghi đè nếu bot vừa bị tắt
+    await getPool().query(`UPDATE ${SOURCES} SET last_cursor = ? WHERE id = ? AND last_cursor IS NOT NULL`, [
+      latest[i],
+      s.id,
+    ]);
+  }
 }
