@@ -263,6 +263,11 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
                 </label>
               ))}
             </div>
+            {columns.length > BOT_LIMITS.readableColumns && (
+              <div className={own.warn}>
+                Tin nhắn hiển thị dạng bảng. Nên chọn tối đa {BOT_LIMITS.readableColumns} cột để bảng không bị chật trên Teams.
+              </div>
+            )}
           </div>
 
           <div className={styles.field}>
@@ -320,7 +325,7 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
           </div>
           <div className={styles.field}>
             <label className={styles.label} htmlFor="bot-max">
-              Số tin tối đa / lượt quét
+              Số dòng tối đa / lượt quét
             </label>
             <input
               id="bot-max"

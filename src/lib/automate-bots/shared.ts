@@ -6,6 +6,8 @@ export const BOT_LIMITS = {
   intervalSec: { min: 5, max: 3600, default: 10 },
   maxPerCycle: { min: 1, max: 50, default: 10 },
   columns: 30,
+  /** Nhiều cột hơn mức này thì bảng trên Teams bị chật, khó đọc */
+  readableColumns: 8,
   name: 100,
 };
 
@@ -40,7 +42,10 @@ export type BotInput = Partial<Omit<AutomateBot, "id" | "lastCursor">>;
 
 export type BotLog = {
   at: string;
+  /** Mốc của bản ghi, hoặc khoảng "đầu → cuối" khi tin có nhiều bản ghi */
   cursor: string | null;
+  /** Số bản ghi trong tin */
+  rows?: number;
   ok: boolean;
   ms: number;
   error?: string;

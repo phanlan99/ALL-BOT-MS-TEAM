@@ -47,7 +47,7 @@ export async function POST(req: Request) {
       const result = await runBot(id);
       if (result.failed) throw new Error(result.message);
       return NextResponse.json({
-        message: result.message ?? (result.sent ? `Đã gửi ${result.sent} tin.` : "Không có dữ liệu mới."),
+        message: result.message ?? (result.sent ? `Đã gửi ${result.sent} dòng dữ liệu.` : "Không có dữ liệu mới."),
       });
     }
 

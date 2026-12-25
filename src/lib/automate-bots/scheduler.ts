@@ -1,6 +1,6 @@
 import { maskWebhookUrl } from "../teams-bot/config";
 import { postToWebhook } from "../teams-bot/teams";
-import { buildRowCard } from "./card";
+import { buildFittingCard, buildTableCard } from "./card";
 import type { AutomateBot, BotLog, BotSource, BotStatus, PublicBot } from "./shared";
 import { fetchLatestRow, fetchNewRows } from "./source";
 import { getBot, listBots, moveCursor } from "./store";
@@ -8,7 +8,7 @@ import { getBot, listBots, moveCursor } from "./store";
 /**
  * Chạy nền cho các bot của trang /automate-msteam (độc lập với bot alarm ở /cau-hinh).
  * Mỗi TICK_MS kiểm tra bot nào đến giờ thì quét: đọc bản ghi có cột mốc > last_cursor,
- * gửi từng bản ghi, gửi xong mới dời mốc. Gửi lỗi => dừng, lượt sau gửi lại.
+ * gộp thành 1 bảng (tách nhiều tin nếu quá lớn), gửi xong mới dời mốc. Gửi lỗi => dừng, lượt sau gửi lại.
  * Trạng thái giữ trong globalThis để không chạy trùng khi dev hot-reload.
  */
 const TICK_MS = 5000;
@@ -83,38 +83,59 @@ export async function runBot(id: number): Promise<RunResult> {
     if (!bot.enabled || bot.lastCursor == null) return { sent, failed: false, message: "Bot đang tắt." };
 
     const rows = await fetchNewRows(bot, bot.lastCursor, FETCH_LIMIT);
-    let saved = bot.lastCursor;
+    // Cột ngày giờ có thể trùng giá trị, nên các bản ghi cùng mốc được coi là 1 nhóm:
+    // chỉ dời mốc khi đã gửi xong cả nhóm.
+    const groupStart = (index: number) => rows.findIndex((r) => r.cursor === rows[index].cursor);
+    const groupEnd = (index: number) => {
+      let end = index;
+      while (end < rows.length && rows[end].cursor === rows[index].cursor) end++;
+      return end;
+    };
+
+    // Nhóm cuối có thể bị LIMIT cắt ngang: để lượt sau đọc đủ
+    if (rows.length === FETCH_LIMIT) {
+      const lastGroup = groupStart(rows.length - 1);
+      if (lastGroup > 0) rows.length = lastGroup;
+    }
+
+    // Bỏ qua các bản ghi của nhóm đầu đã gửi ở lượt trước
     let i = 0;
+    if (rows.length > 0 && rt.partial?.cursor === rows[0].cursor) i = Math.min(rt.partial.sent, groupEnd(0));
 
-    // Cột ngày giờ có thể trùng giá trị, nên xử lý theo nhóm cùng mốc và chỉ dời mốc khi gửi xong cả nhóm
-    while (i < rows.length && sent < bot.maxPerCycle) {
-      const cursor = rows[i].cursor;
-      let end = i;
-      while (end < rows.length && rows[end].cursor === cursor) end++;
-      // Nhóm cuối có thể bị LIMIT cắt ngang: để lượt sau đọc đủ
-      if (rows.length === FETCH_LIMIT && end === rows.length && i > 0) break;
+    // Lấy tối đa maxPerCycle bản ghi, kéo dài tới hết nhóm cuối
+    let stop = Math.min(i + bot.maxPerCycle, rows.length);
+    if (stop > i) stop = groupEnd(stop - 1);
 
-      const done = rt.partial?.cursor === cursor ? rt.partial.sent : 0;
-      for (let k = i + done; k < end; k++) {
-        const res = await postToWebhook(bot.webhookUrl, buildRowCard(bot.name, bot, rows[k]));
-        pushLog(rt, { at: new Date().toISOString(), cursor, ok: res.ok, ms: res.ms, error: res.error });
-        if (!res.ok) {
-          rt.failCount++;
-          rt.partial = { cursor, sent: k - i };
-          rt.lastError = `Gửi bản ghi ${bot.cursorColumn} = ${cursor} lỗi: ${res.error ?? "không rõ"}`;
-          return { sent, failed: true, message: rt.lastError };
+    let saved = bot.lastCursor;
+    while (i < stop) {
+      const { card, count } = buildFittingCard(bot.name, bot, rows.slice(i, stop));
+      const first = rows[i].cursor;
+      const last = rows[i + count - 1].cursor;
+      const range = first === last ? first : `${first} → ${last}`;
+
+      const res = await postToWebhook(bot.webhookUrl, card);
+      pushLog(rt, { at: new Date().toISOString(), cursor: range, rows: count, ok: res.ok, ms: res.ms, error: res.error });
+      if (!res.ok) {
+        rt.failCount++;
+        rt.lastError = `Gửi bản ghi ${bot.cursorColumn} = ${range} lỗi: ${res.error ?? "không rõ"}`;
+        return { sent, failed: true, message: rt.lastError };
+      }
+      i += count;
+      sent += count;
+      rt.sentCount += count;
+      rt.lastSuccessAt = new Date().toISOString();
+
+      // Mốc mới = nhóm cuối cùng đã gửi trọn vẹn
+      const start = groupStart(i - 1);
+      const groupDone = i === groupEnd(i - 1);
+      rt.partial = groupDone ? undefined : { cursor: last, sent: i - start };
+      const next = groupDone ? last : start > 0 ? rows[start - 1].cursor : saved;
+      if (next !== saved) {
+        if (!(await moveCursor(id, saved, next))) {
+          return { sent, failed: false, message: "Bot vừa được thay đổi, dừng lượt quét này." };
         }
-        sent++;
-        rt.sentCount++;
-        rt.lastSuccessAt = new Date().toISOString();
+        saved = next;
       }
-      rt.partial = undefined;
-
-      if (!(await moveCursor(id, saved, cursor))) {
-        return { sent, failed: false, message: "Bot vừa được thay đổi, dừng lượt quét này." };
-      }
-      saved = cursor;
-      i = end;
     }
 
     rt.lastError = undefined;
@@ -155,7 +176,7 @@ export function startAutomateBots() {
 /** Gửi thử bản ghi mới nhất, không thay đổi mốc */
 export async function sendTest(webhookUrl: string, name: string, source: BotSource, botId?: number): Promise<BotLog> {
   const row = await fetchLatestRow(source);
-  const res = await postToWebhook(webhookUrl, buildRowCard(name, source, row, true));
+  const res = await postToWebhook(webhookUrl, buildTableCard(name, source, row ? [row] : [], true));
   const log: BotLog = {
     at: new Date().toISOString(),
     cursor: row?.cursor ?? null,

@@ -172,7 +172,7 @@ function BotCard({ bot, busy, onToggle, onEdit, onRun, onSkip, onDelete }: BotCa
         <Stat label={`Mốc đã xử lý (${bot.cursorColumn})`} value={bot.lastCursor ?? "-"} />
         <Stat label={`Lần quét gần nhất (mỗi ${bot.intervalSec} giây)`} value={fmt(status.lastRunAt)} />
         <Stat label="Lần gửi thành công" value={fmt(status.lastSuccessAt)} />
-        <Stat label="Đã gửi / Lỗi (từ lúc khởi động)" value={`${status.sentCount} / ${status.failCount}`} />
+        <Stat label="Số dòng đã gửi / Lần lỗi (từ lúc khởi động)" value={`${status.sentCount} / ${status.failCount}`} />
       </div>
 
       <div className={styles.actions}>
@@ -215,6 +215,7 @@ function BotCard({ bot, busy, onToggle, onEdit, onRun, onSkip, onDelete }: BotCa
                     <td>{fmt(log.at)}</td>
                     <td>
                       {log.cursor ?? "-"}
+                      {log.rows != null && log.rows > 1 && ` (${log.rows} dòng)`}
                       {log.test && <span className={styles.tag}>THỬ</span>}
                     </td>
                     <td className={log.ok ? styles.cellOk : styles.cellFail} title={log.error}>
