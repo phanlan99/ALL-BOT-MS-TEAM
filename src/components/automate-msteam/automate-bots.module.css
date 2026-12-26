@@ -124,6 +124,60 @@
   cursor: default;
 }
 
+/* ---------- Điều kiện bỏ qua ---------- */
+.rule {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.rule > select {
+  flex: 0 1 200px;
+  width: auto;
+}
+.rule > button {
+  align-self: center;
+}
+.values {
+  flex: 1 1 240px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 5px 8px;
+  background: #23272e;
+  border: 1px solid #353a43;
+  border-radius: 8px;
+}
+.values:focus-within {
+  border-color: #6b7a94;
+}
+.values > input {
+  flex: 1;
+  min-width: 110px;
+  padding: 4px;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #e6e8eb;
+  font-size: 13.5px;
+  font-family: inherit;
+}
+.value {
+  padding: 3px 4px 3px 10px;
+  background: rgba(47, 111, 214, 0.2);
+  color: #93c5fd;
+  border-radius: 999px;
+  font-size: 12.5px;
+}
+.value button {
+  background: none;
+  border: none;
+  padding: 0 5px;
+  color: inherit;
+  cursor: pointer;
+}
+
 /* ---------- Danh sách bot ---------- */
 .listHead {
   display: flex;

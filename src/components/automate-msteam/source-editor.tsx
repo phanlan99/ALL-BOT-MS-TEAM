@@ -7,11 +7,13 @@ import {
   isCursorType,
   isDateType,
   PERIOD_OPTIONS,
+  type SkipRule,
 } from "@/lib/automate-bots/shared";
 import { DATABASES, getDbName } from "@/lib/databases";
 import type { DbKey, DbTable } from "@/lib/db";
 import styles from "../cau-hinh/teams-bot-config.module.css";
 import own from "./automate-bots.module.css";
+import SkipRules from "./skip-rules";
 
 /** 1 bảng đang nhập trên form */
 export type SourceDraft = {
@@ -28,6 +30,8 @@ export type SourceDraft = {
   cursorColumn: string;
   /** 0 = gửi ngay; > 0 = gửi mỗi N phút */
   periodMin: number;
+  /** Dòng khớp bất kỳ điều kiện nào thì không gửi */
+  skipRules: SkipRule[];
 };
 
 /** Danh sách bảng của 1 database; undefined = đang tải */
@@ -40,6 +44,7 @@ export function missingInSource(s: SourceDraft): string[] {
     !s.tableName && "bảng",
     s.columns.length === 0 && "cột cần gửi",
     !s.cursorColumn && "cột nhận biết dữ liệu mới",
+    s.skipRules.some((r) => !r.column || r.values.length === 0) && "cột hoặc giá trị của điều kiện bỏ qua",
   ].filter((x) => x !== false);
 }
 
@@ -103,7 +108,7 @@ export default function SourceEditor(props: Props) {
     if (next === dbKey) return;
     setTableSearch("");
     setColumnSearch("");
-    onChange({ dbKey: next, tableName: "", columns: [], columnLabels: {}, cursorColumn: "" });
+    onChange({ dbKey: next, tableName: "", columns: [], columnLabels: {}, cursorColumn: "", skipRules: [] });
   }
 
   function chooseTable(next: string) {
@@ -114,6 +119,7 @@ export default function SourceEditor(props: Props) {
       columns: [],
       columnLabels: {},
       cursorColumn: nextTable ? guessCursor(nextTable) : "",
+      skipRules: [],
     });
   }
 
@@ -127,6 +133,15 @@ export default function SourceEditor(props: Props) {
     if (!next.delete(column)) next.add(column);
     setColumnsInOrder(next);
   }
+
+  const summary = [
+    dbKey && getDbName(dbKey),
+    `${columns.length} cột`,
+    periodMin > 0 ? `Mỗi ${formatPeriod(periodMin)}` : "Gửi ngay",
+    source.skipRules.length > 0 && `${source.skipRules.length} điều kiện bỏ qua`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   const cursorField = (
     <div className={styles.field}>
@@ -173,7 +188,7 @@ export default function SourceEditor(props: Props) {
               {tableName && `: ${tableName}`}
             </b>
             <span className={missing.length ? own.missing : own.summary}>
-              {missing.length ? `Còn thiếu: ${missing.join(", ")}` : `${dbKey ? getDbName(dbKey) : ""} · ${columns.length} cột · ${periodMin > 0 ? `Mỗi ${formatPeriod(periodMin)}` : "Gửi ngay"}`}
+              {missing.length ? `Còn thiếu: ${missing.join(", ")}` : summary}
             </span>
           </span>
         </button>
@@ -317,6 +332,12 @@ export default function SourceEditor(props: Props) {
                   </div>
                 )}
               </div>
+
+              <SkipRules
+                columns={table.columns.map((c) => c.name)}
+                rules={source.skipRules}
+                onChange={(skipRules) => onChange({ skipRules })}
+              />
 
               {!cursorIsAuto && cursorField}
 

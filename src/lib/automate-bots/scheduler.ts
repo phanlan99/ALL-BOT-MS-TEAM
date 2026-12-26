@@ -11,7 +11,7 @@ import {
   type PublicBot,
   type SavedSource,
 } from "./shared";
-import { fetchLatestRow, fetchNewRows, type SourceRow } from "./source";
+import { fetchLatestRow, fetchNewestCursor, fetchNewRows, type SourceRow } from "./source";
 import { getBot, listBots, markPeriodDone, moveCursor } from "./store";
 
 /**
@@ -19,6 +19,7 @@ import { getBot, listBots, markPeriodDone, moveCursor } from "./store";
  * Mỗi TICK_MS kiểm tra bot nào đến giờ thì quét: đọc bản ghi có cột mốc > last_cursor ở từng bảng,
  * gửi gộp 1 card hoặc tách mỗi bảng 1 card (bot.mergeCards), gửi xong mới dời mốc.
  * Bảng có periodMin > 0 thì chỉ đọc khi đến giờ và gửi hết dữ liệu mới gom được.
+ * Dòng khớp điều kiện bỏ qua (skipRules) không được gửi nhưng mốc vẫn dời qua, để không bao giờ gửi lại.
  * Gửi lỗi thì lượt sau gửi lại.
  * Trạng thái giữ trong globalThis để không chạy trùng khi dev hot-reload.
  */
@@ -111,7 +112,16 @@ async function postCard(webhookUrl: string, card: unknown, sections: CardSection
 /* ---------- Dữ liệu chờ gửi của 1 bảng ---------- */
 
 /** Các dòng rows[next..stop) đang chờ gửi; saved = mốc đang lưu trong DB; more = bảng có thể còn dữ liệu chưa đọc */
-type Pending = { source: SavedSource; rows: SourceRow[]; next: number; stop: number; saved: string; more: boolean };
+type Pending = {
+  source: SavedSource;
+  rows: SourceRow[];
+  next: number;
+  stop: number;
+  saved: string;
+  more: boolean;
+  /** Mốc của dòng mới nhất, kể cả dòng bị bỏ qua; chỉ có khi bảng có điều kiện bỏ qua */
+  upTo?: string;
+};
 
 const isPeriodic = (s: SavedSource) => s.periodMin > 0;
 const isPeriodDue = (s: SavedSource, now: number) =>
@@ -128,7 +138,21 @@ function groupEnd(rows: SourceRow[], index: number) {
 
 async function loadPending(bot: AutomateBot, source: SavedSource, rt: BotRuntime): Promise<Pending | null> {
   if (source.lastCursor == null) return null;
-  const rows = await fetchNewRows(source, source.lastCursor, FETCH_LIMIT);
+
+  // Chốt mốc cuối trước khi đọc, để dòng ghi thêm trong lúc quét không bị dời mốc qua nhầm
+  let upTo: string | undefined;
+  if (source.skipRules.length > 0) {
+    const newest = await fetchNewestCursor(source, source.lastCursor);
+    if (newest == null) return null;
+    upTo = newest;
+  }
+  const rows = await fetchNewRows(source, source.lastCursor, FETCH_LIMIT, upTo);
+
+  // Mọi dòng mới đều bị bỏ qua
+  if (rows.length === 0 && upTo != null) {
+    await moveCursor(source.id, source.lastCursor, upTo);
+    return null;
+  }
 
   const more = rows.length === FETCH_LIMIT;
 
@@ -147,7 +171,7 @@ async function loadPending(bot: AutomateBot, source: SavedSource, rt: BotRuntime
   let stop = isPeriodic(source) ? rows.length : Math.min(next + bot.maxPerCycle, rows.length);
   if (stop > next) stop = groupEnd(rows, stop - 1);
 
-  return stop > next ? { source, rows, next, stop, saved: source.lastCursor, more } : null;
+  return stop > next ? { source, rows, next, stop, saved: source.lastCursor, more, upTo } : null;
 }
 
 /** Ghi nhận `count` dòng vừa gửi thành công và dời mốc tới nhóm cuối cùng đã gửi trọn vẹn */
@@ -164,6 +188,12 @@ async function markSent(p: Pending, count: number, rt: BotRuntime) {
   if (await moveCursor(p.source.id, p.saved, cursor)) p.saved = cursor;
   // Mốc bị đổi trong lúc gửi = người dùng vừa sửa / tắt / xóa: dừng bảng này
   else p.stop = p.next;
+}
+
+/** Đã gửi hết dữ liệu mới: dời mốc qua các dòng bị bỏ qua nằm sau dòng cuối cùng đã gửi */
+async function passSkipped(p: Pending) {
+  if (p.upTo == null || p.more || p.next < p.rows.length || p.upTo === p.saved) return;
+  if (await moveCursor(p.source.id, p.saved, p.upTo)) p.saved = p.upTo;
 }
 
 /** Gửi hết dữ liệu chờ của các bảng trong `group` chung card (tách nhiều card nếu quá lớn). Ném lỗi nếu gửi thất bại. */
@@ -233,6 +263,7 @@ export async function runBot(id: number, force = false): Promise<RunResult> {
     for (const group of groups) {
       try {
         sent += await sendGroup(bot, group, rt);
+        for (const p of group) await passSkipped(p);
       } catch (e) {
         addError(
           group.filter((p) => p.next < p.stop).map((p) => p.source),

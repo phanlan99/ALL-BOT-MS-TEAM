@@ -6,6 +6,7 @@ import {
   DEFAULT_CARD_STYLE,
   toCardStyle,
   toColumnLabels,
+  toSkipRules,
   type AutomateBot,
   type BotInput,
   type SavedSource,
@@ -22,7 +23,7 @@ import { getLatestCursor, validateSource } from "./source";
 const BOTS = "dnc_automate_bots";
 const SOURCES = "dnc_automate_bot_sources";
 // Đổi số phiên bản trong tên khi createTables() thay đổi, để dev hot-reload chạy lại bước cập nhật bảng
-const g = globalThis as unknown as { _automateBotsSchemaV5?: Promise<void> };
+const g = globalThis as unknown as { _automateBotsSchemaV6?: Promise<void> };
 
 async function inTransaction<T>(work: (conn: PoolConnection) => Promise<T>): Promise<T> {
   const conn = await getPool().getConnection();
@@ -89,6 +90,7 @@ async function createTables() {
   // period_min mặc định 0 = bảng đã có vẫn gửi ngay như cũ
   await addColumnIfMissing(SOURCES, "period_min", "INT NOT NULL DEFAULT 0");
   await addColumnIfMissing(SOURCES, "last_period_at", "BIGINT NULL");
+  await addColumnIfMissing(SOURCES, "skip_rules", "MEDIUMTEXT NULL");
 
   // Chuyển bot phiên bản cũ sang bảng mới, giữ nguyên mốc đang chạy.
   // Xóa last_cursor cũ để tiến trình còn chạy mã cũ (nếu có) ngừng gửi, tránh gửi trùng.
@@ -116,8 +118,8 @@ async function createTables() {
 
 /** Chỉ chạy 1 lần / process; lỗi thì lần gọi sau thử lại */
 function ensureTables(): Promise<void> {
-  return (g._automateBotsSchemaV5 ??= createTables().catch((e) => {
-    g._automateBotsSchemaV5 = undefined;
+  return (g._automateBotsSchemaV6 ??= createTables().catch((e) => {
+    g._automateBotsSchemaV6 = undefined;
     throw e;
   }));
 }
@@ -151,6 +153,7 @@ function toSource(r: RowDataPacket): SavedSource {
     lastCursor: r.last_cursor ?? null,
     periodMin: Number(r.period_min),
     lastPeriodAt: r.last_period_at == null ? null : Number(r.last_period_at),
+    skipRules: toSkipRules(parseJson(r.skip_rules)),
   };
 }
 
@@ -299,6 +302,7 @@ export async function saveBot(id: number | null, input: BotInput): Promise<numbe
         column_labels: JSON.stringify(p.columnLabels),
         cursor_column: p.cursorColumn,
         period_min: p.periodMin,
+        skip_rules: JSON.stringify(p.skipRules),
       };
       if (p.lastPeriodAt !== undefined) row.last_period_at = p.lastPeriodAt;
       if (p.lastCursor !== undefined) row.last_cursor = p.lastCursor;

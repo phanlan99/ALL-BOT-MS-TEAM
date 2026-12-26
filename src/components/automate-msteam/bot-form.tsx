@@ -43,11 +43,12 @@ const emptySource = (key: number, dbKey: DbKey | null, periodMin = 0): SourceDra
   columnLabels: {},
   cursorColumn: "",
   periodMin,
+  skipRules: [],
 });
 
 /** Dữ liệu 1 bảng gửi lên API (bỏ khóa tạm của React) */
-function toPayload({ id, title, dbKey, tableName, columns, columnLabels, cursorColumn, periodMin }: SourceDraft) {
-  return { id, title, dbKey, tableName, columns, columnLabels, cursorColumn, periodMin };
+function toPayload({ key: _key, ...source }: SourceDraft) {
+  return source;
 }
 
 export default function BotForm({ bot, onSaved, onCancel }: Props) {
@@ -56,7 +57,7 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
   const [webhookUrl, setWebhookUrl] = useState("");
   const [sources, setSources] = useState<SourceDraft[]>(() =>
     bot
-      ? bot.sources.map(({ id, title, dbKey, tableName, columns, columnLabels, cursorColumn, periodMin }, key) => ({
+      ? bot.sources.map(({ id, title, dbKey, tableName, columns, columnLabels, cursorColumn, periodMin, skipRules }, key) => ({
           key,
           id,
           title,
@@ -66,6 +67,7 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
           columnLabels,
           cursorColumn,
           periodMin,
+          skipRules,
         }))
       : [emptySource(0, null)]
   );
