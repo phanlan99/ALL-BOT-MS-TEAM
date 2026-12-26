@@ -124,6 +124,55 @@
   cursor: default;
 }
 
+/* ---------- Báo cáo ---------- */
+.reportSection {
+  margin-top: 16px;
+  padding: 12px;
+  background: #1b1e23;
+  border: 1px solid #353a43;
+  border-radius: 8px;
+}
+.mode {
+  margin: 14px 0 10px;
+}
+.caseWrap {
+  overflow-x: auto;
+}
+.caseTable {
+  width: 100%;
+  border-collapse: collapse;
+}
+.caseTable th,
+.caseTable td {
+  padding: 4px 8px 4px 0;
+  min-width: 80px;
+  text-align: left;
+  vertical-align: bottom;
+  font-size: 13px;
+}
+.caseTable td {
+  vertical-align: middle;
+}
+.caseTable input {
+  min-width: 140px;
+}
+.caseHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.caseHead button {
+  background: none;
+  border: none;
+  padding: 0 4px;
+  color: #f87171;
+  cursor: pointer;
+}
+.auto {
+  color: #8b929c;
+}
+
 /* ---------- Chu kỳ tự nhập ---------- */
 .period {
   display: flex;
@@ -148,6 +197,11 @@
 }
 .rule > button {
   align-self: center;
+}
+.rule > .mapValue {
+  flex: 1 1 150px;
+  width: auto;
+  min-width: 0;
 }
 .values {
   flex: 1 1 240px;

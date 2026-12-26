@@ -1,6 +1,6 @@
 import type { RowDataPacket } from "mysql2/promise";
 import { getPool, type DbKey } from "../db-pool";
-import { BOT_LIMITS, isCursorType, isDateType, type BotSource } from "./shared";
+import { BOT_LIMITS, isCursorType, isDateType, valueMapKey, type BotSource } from "./shared";
 
 /** Đọc dữ liệu từ bảng nguồn mà bot theo dõi. Chỉ SELECT, không ghi vào bảng nguồn. */
 
@@ -9,12 +9,12 @@ export type SourceRow = { cursor: string; values: Record<string, unknown> };
 const CURSOR_ALIAS = "__bot_cursor";
 
 /** Tên bảng/cột không truyền được bằng tham số "?" nên phải tự bọc và escape */
-function quoteId(name: string) {
+export function quoteId(name: string) {
   if (name.includes("?")) throw new Error(`Không hỗ trợ tên có dấu "?": ${name}`);
   return "`" + name.replace(/`/g, "``") + "`";
 }
 
-async function loadColumnTypes(dbKey: DbKey, tableName: string): Promise<Map<string, string>> {
+export async function loadColumnTypes(dbKey: DbKey, tableName: string): Promise<Map<string, string>> {
   const [rows] = await getPool(dbKey).query<RowDataPacket[]>(
     `SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type
        FROM information_schema.COLUMNS
@@ -42,6 +42,19 @@ export async function validateSource(source: BotSource) {
     if (values.some((v) => v.length > BOT_LIMITS.ruleValue)) {
       throw new Error(`Giá trị điều kiện của cột "${column}" dài tối đa ${BOT_LIMITS.ruleValue} ký tự.`);
     }
+  }
+
+  if (source.valueMaps.length > BOT_LIMITS.valueMaps) {
+    throw new Error(`Mỗi bảng đổi nội dung tối đa ${BOT_LIMITS.valueMaps} giá trị.`);
+  }
+  const mapped = new Set<string>();
+  for (const { column, from, to } of source.valueMaps) {
+    if (Math.max(from.length, to.length) > BOT_LIMITS.ruleValue) {
+      throw new Error(`Nội dung cần đổi của cột "${column}" dài tối đa ${BOT_LIMITS.ruleValue} ký tự.`);
+    }
+    const key = valueMapKey(column, from);
+    if (mapped.has(key)) throw new Error(`Cột "${column}": giá trị "${from}" được đổi 2 lần, hãy xóa bớt 1 dòng.`);
+    mapped.add(key);
   }
 
   const types = await loadColumnTypes(source.dbKey, source.tableName);

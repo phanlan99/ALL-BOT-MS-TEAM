@@ -1,4 +1,5 @@
 import type { DbKey } from "../db-pool";
+import type { Report, ReportRuns } from "./report-types";
 
 /** Kiểu dữ liệu + hằng số dùng chung cho cả server và giao diện (không chứa code DB). */
 
@@ -22,6 +23,8 @@ export const BOT_LIMITS = {
   ruleValues: 200,
   /** Độ dài 1 giá trị */
   ruleValue: 100,
+  /** Số giá trị cần đổi nội dung của 1 bảng */
+  valueMaps: 200,
 };
 
 /** Cột làm mốc phải là số nguyên hoặc ngày giờ (giá trị tăng dần theo dữ liệu mới) */
@@ -154,6 +157,22 @@ export function toRowRules(value: unknown): RowRule[] {
   return [...byColumn].map(([column, set]) => ({ column, values: [...set] }));
 }
 
+/** Đổi nội dung hiển thị: ô của cột `column` có giá trị `from` thì gửi lên Teams là `to` */
+export type ValueMap = { column: string; from: string; to: string };
+
+/** Đọc từ JSON (API hoặc DB): bỏ dòng chưa nhập đủ và cột không gửi */
+export function toValueMaps(value: unknown, columns: string[]): ValueMap[] {
+  return (Array.isArray(value) ? value : []).flatMap((item) => {
+    const v = (item ?? {}) as Record<string, unknown>;
+    const [column, from, to] = [v.column, v.from, v.to].map((x) => (typeof x === "string" ? x : ""));
+    return columns.includes(column) && from.trim() && to.trim() ? [{ column, from: from.trim(), to: to.trim() }] : [];
+  });
+}
+
+/** Khóa so sánh giá trị gốc: không phân biệt hoa thường, khoảng trắng 2 đầu và cách gõ dấu tiếng Việt */
+export const valueMapKey = (column: string, value: string) =>
+  JSON.stringify([column, value.trim().normalize("NFC").toLowerCase()]);
+
 /** 1 bảng mà bot theo dõi */
 export type BotSource = {
   /** Tên hiển thị thay cho tên cột trong database; không có = dùng tên cột */
@@ -170,6 +189,8 @@ export type BotSource = {
   onlyRules: RowRule[];
   /** Dòng khớp bất kỳ điều kiện nào thì không gửi (ưu tiên hơn onlyRules) */
   skipRules: RowRule[];
+  /** Đổi nội dung hiển thị trên Teams; không ảnh hưởng onlyRules, skipRules */
+  valueMaps: ValueMap[];
 };
 
 export type SavedSource = BotSource & {
@@ -191,13 +212,17 @@ export type AutomateBot = {
   /** true = gộp dữ liệu mới của các bảng vào 1 card; false = mỗi bảng 1 card */
   mergeCards: boolean;
   cardStyle: CardStyle;
+  /** Có thể rỗng nếu bot chỉ gửi báo cáo */
   sources: SavedSource[];
+  /** Báo cáo ngày / tuần / tháng */
+  reports: Report[];
+  reportRuns: ReportRuns;
 };
 
 /** id có giá trị = bảng đã lưu trước đó (để giữ mốc đang chạy) */
 export type SourceInput = BotSource & { id?: number };
 
-export type BotInput = Partial<Omit<AutomateBot, "id" | "sources">> & { sources?: SourceInput[] };
+export type BotInput = Partial<Omit<AutomateBot, "id" | "sources" | "reportRuns">> & { sources?: SourceInput[] };
 
 export type BotLog = {
   at: string;
@@ -220,6 +245,8 @@ export type BotStatus = {
   lastError?: string;
   /** Lỗi của từng bảng, theo id bảng */
   sourceErrors: Record<number, string>;
+  /** Lỗi của các báo cáo đến giờ mà chưa gửi được */
+  reportErrors: string[];
   sentCount: number;
   failCount: number;
   logs: BotLog[];

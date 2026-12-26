@@ -51,12 +51,12 @@ export default function CardPreview({ request, scroll }: { request: string | nul
     };
   }, [request]);
 
-  if (!request) return <div className={styles.sub}>Chọn đủ thông tin cho ít nhất 1 bảng để xem trước.</div>;
+  if (!request) return <div className={styles.sub}>Chọn đủ thông tin cho ít nhất 1 bảng hoặc 1 báo cáo để xem trước.</div>;
 
   return (
     <div>
       <div className={styles.sub} role="status">
-        {loading ? "Đang cập nhật..." : "Dữ liệu là bản ghi mới nhất. Teams có thể hiển thị hơi khác về cỡ chữ và độ rộng."}
+        {loading ? "Đang cập nhật..." : "Dữ liệu là bản ghi mới nhất, báo cáo tính tại thời điểm này. Teams có thể hiển thị hơi khác về cỡ chữ và độ rộng."}
       </div>
       <div className={styles.chips}>
         {[false, true].map((isPhone) => (

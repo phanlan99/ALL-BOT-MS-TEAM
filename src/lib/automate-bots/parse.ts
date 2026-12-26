@@ -1,5 +1,6 @@
 import { isDbKey } from "../db-pool";
-import { BOT_LIMITS, MAX_PERIOD_MIN, toCardStyle, toColumnLabels, toRowRules, type BotInput, type SourceInput } from "./shared";
+import { toReports } from "./report-types";
+import { BOT_LIMITS, MAX_PERIOD_MIN, toCardStyle, toColumnLabels, toRowRules, toValueMaps, type BotInput, type SourceInput } from "./shared";
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
@@ -26,6 +27,7 @@ function parseSource(value: unknown): SourceInput {
     periodMin: Math.min(Math.max(Math.round(num(v.periodMin) ?? 0), 0), MAX_PERIOD_MIN),
     onlyRules: toRowRules(v.onlyRules),
     skipRules: toRowRules(v.skipRules),
+    valueMaps: toValueMaps(v.valueMaps, columns),
   };
 }
 
@@ -40,5 +42,6 @@ export function parseBotInput(body: Record<string, unknown>): BotInput {
     mergeCards: bool(body.mergeCards),
     cardStyle: body.cardStyle === undefined ? undefined : toCardStyle(body.cardStyle),
     sources: Array.isArray(body.sources) ? body.sources.map(parseSource) : undefined,
+    reports: Array.isArray(body.reports) ? toReports(body.reports) : undefined,
   };
 }

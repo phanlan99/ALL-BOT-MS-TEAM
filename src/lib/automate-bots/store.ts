@@ -1,12 +1,15 @@
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { getPool, isDbKey } from "../db-pool";
 import { validateWebhookUrl } from "../teams-bot/config";
+import { reportName, validateReport } from "./report";
+import { planReportRuns, REPORT_LIMITS, toReports, type Report, type ReportRuns } from "./report-types";
 import {
   BOT_LIMITS,
   DEFAULT_CARD_STYLE,
   toCardStyle,
   toColumnLabels,
   toRowRules,
+  toValueMaps,
   type AutomateBot,
   type BotInput,
   type SavedSource,
@@ -23,7 +26,7 @@ import { getLatestCursor, validateSource } from "./source";
 const BOTS = "dnc_automate_bots";
 const SOURCES = "dnc_automate_bot_sources";
 // Đổi số phiên bản trong tên khi createTables() thay đổi, để dev hot-reload chạy lại bước cập nhật bảng
-const g = globalThis as unknown as { _automateBotsSchemaV7?: Promise<void> };
+const g = globalThis as unknown as { _automateBotsSchemaV9?: Promise<void> };
 
 async function inTransaction<T>(work: (conn: PoolConnection) => Promise<T>): Promise<T> {
   const conn = await getPool().getConnection();
@@ -92,6 +95,9 @@ async function createTables() {
   await addColumnIfMissing(SOURCES, "last_period_at", "BIGINT NULL");
   await addColumnIfMissing(SOURCES, "skip_rules", "MEDIUMTEXT NULL");
   await addColumnIfMissing(SOURCES, "only_rules", "MEDIUMTEXT NULL");
+  await addColumnIfMissing(SOURCES, "value_maps", "MEDIUMTEXT NULL");
+  await addColumnIfMissing(BOTS, "reports", "MEDIUMTEXT NULL");
+  await addColumnIfMissing(BOTS, "report_runs", "TEXT NULL");
 
   // Chuyển bot phiên bản cũ sang bảng mới, giữ nguyên mốc đang chạy.
   // Xóa last_cursor cũ để tiến trình còn chạy mã cũ (nếu có) ngừng gửi, tránh gửi trùng.
@@ -119,8 +125,8 @@ async function createTables() {
 
 /** Chỉ chạy 1 lần / process; lỗi thì lần gọi sau thử lại */
 function ensureTables(): Promise<void> {
-  return (g._automateBotsSchemaV7 ??= createTables().catch((e) => {
-    g._automateBotsSchemaV7 = undefined;
+  return (g._automateBotsSchemaV9 ??= createTables().catch((e) => {
+    g._automateBotsSchemaV9 = undefined;
     throw e;
   }));
 }
@@ -132,6 +138,11 @@ function parseJson(json: unknown): unknown {
   } catch {
     return null;
   }
+}
+
+function parseRuns(json: unknown): ReportRuns {
+  const value = parseJson(json);
+  return value && typeof value === "object" ? (value as ReportRuns) : {};
 }
 
 function parseColumns(json: unknown): string[] {
@@ -156,6 +167,7 @@ function toSource(r: RowDataPacket): SavedSource {
     lastPeriodAt: r.last_period_at == null ? null : Number(r.last_period_at),
     onlyRules: toRowRules(parseJson(r.only_rules)),
     skipRules: toRowRules(parseJson(r.skip_rules)),
+    valueMaps: toValueMaps(parseJson(r.value_maps), columns),
   };
 }
 
@@ -170,6 +182,8 @@ function toBot(r: RowDataPacket, sourceRows: RowDataPacket[]): AutomateBot {
     mergeCards: Number(r.merge_cards) === 1,
     cardStyle: toCardStyle(parseJson(r.card_style)),
     sources: sourceRows.filter((s) => s.bot_id === r.id).map(toSource),
+    reports: toReports(parseJson(r.reports)),
+    reportRuns: parseRuns(r.report_runs),
   };
 }
 
@@ -194,13 +208,23 @@ export async function getBot(id: number): Promise<AutomateBot | null> {
 const clamp = (n: number, { min, max }: { min: number; max: number }) => Math.min(Math.max(Math.round(n), min), max);
 
 function checkSourceList(sources: SourceInput[]) {
-  if (sources.length === 0) throw new Error("Phải có ít nhất 1 bảng.");
   if (sources.length > BOT_LIMITS.sources) throw new Error(`Mỗi bot theo dõi tối đa ${BOT_LIMITS.sources} bảng.`);
   const seen = new Set<string>();
   for (const s of sources) {
     const key = `${s.dbKey}/${s.tableName}`;
     if (seen.has(key)) throw new Error(`Bảng "${s.tableName}" bị chọn 2 lần trong cùng database.`);
     seen.add(key);
+  }
+}
+
+async function checkReports(reports: Report[]) {
+  if (reports.length > REPORT_LIMITS.reports) throw new Error(`Mỗi bot có tối đa ${REPORT_LIMITS.reports} báo cáo.`);
+  for (const [i, r] of reports.entries()) {
+    try {
+      await validateReport(r);
+    } catch (e) {
+      throw new Error(`Báo cáo ${i + 1} "${reportName(r)}": ${(e as Error).message}`);
+    }
   }
 }
 
@@ -264,7 +288,10 @@ export async function saveBot(id: number | null, input: BotInput): Promise<numbe
 
   const enabled = input.enabled ?? cur?.enabled ?? false;
   const sources: SourceInput[] = input.sources ?? cur?.sources ?? [];
+  const reports = input.reports ?? cur?.reports ?? [];
+  if (sources.length + reports.length === 0) throw new Error("Phải có ít nhất 1 bảng hoặc 1 báo cáo.");
   checkSourceList(sources);
+  if (input.reports !== undefined) await checkReports(reports);
 
   // Chỉ bật/tắt thì không cần kiểm tra lại bảng (vẫn tắt được khi database nguồn đang lỗi)
   const validate = input.sources !== undefined;
@@ -278,16 +305,28 @@ export async function saveBot(id: number | null, input: BotInput): Promise<numbe
     max_per_cycle: clamp(input.maxPerCycle ?? cur?.maxPerCycle ?? BOT_LIMITS.maxPerCycle.default, BOT_LIMITS.maxPerCycle),
     merge_cards: (input.mergeCards ?? cur?.mergeCards ?? true) ? 1 : 0,
     card_style: JSON.stringify(input.cardStyle ?? cur?.cardStyle ?? DEFAULT_CARD_STYLE),
+    reports: JSON.stringify(reports),
   };
 
   return inTransaction(async (conn) => {
     let botId = id;
+    // Đọc mốc báo cáo trong transaction để không ghi đè lần gửi vừa xong
+    const [locked] = await conn.query<RowDataPacket[]>(
+      `SELECT enabled, reports, report_runs FROM ${BOTS} WHERE id = ? FOR UPDATE`,
+      [id ?? 0]
+    );
+    const old = locked[0];
+    const previous =
+      old && Number(old.enabled) === 1
+        ? { reports: toReports(parseJson(old.reports)), runs: parseRuns(old.report_runs) }
+        : null;
+    const fullBotRow = { ...botRow, report_runs: JSON.stringify(planReportRuns(reports, previous, Date.now())) };
     if (botId == null) {
       const legacy = { db_key: "", table_name: "", columns_json: "[]", cursor_column: "" };
-      const [res] = await conn.query<ResultSetHeader>(`INSERT INTO ${BOTS} SET ?`, [{ ...botRow, ...legacy }]);
+      const [res] = await conn.query<ResultSetHeader>(`INSERT INTO ${BOTS} SET ?`, [{ ...fullBotRow, ...legacy }]);
       botId = res.insertId;
     } else {
-      await conn.query(`UPDATE ${BOTS} SET ? WHERE id = ?`, [botRow, botId]);
+      await conn.query(`UPDATE ${BOTS} SET ? WHERE id = ?`, [fullBotRow, botId]);
       const keepIds = planned.flatMap((p) => p.keepId ?? []);
       // id 0 không tồn tại: dùng để danh sách IN (...) không bao giờ rỗng
       await conn.query(`DELETE FROM ${SOURCES} WHERE bot_id = ? AND id NOT IN (?)`, [botId, [0, ...keepIds]]);
@@ -306,6 +345,7 @@ export async function saveBot(id: number | null, input: BotInput): Promise<numbe
         period_min: p.periodMin,
         only_rules: JSON.stringify(p.onlyRules),
         skip_rules: JSON.stringify(p.skipRules),
+        value_maps: JSON.stringify(p.valueMaps),
       };
       if (p.lastPeriodAt !== undefined) row.last_period_at = p.lastPeriodAt;
       if (p.lastCursor !== undefined) row.last_cursor = p.lastCursor;
@@ -342,6 +382,16 @@ export async function markPeriodDone(sourceId: number, at: number) {
     `UPDATE ${SOURCES} SET last_period_at = ? WHERE id = ? AND (last_period_at IS NULL OR last_period_at < ?)`,
     [at, sourceId, at]
   );
+}
+
+/** Ghi nhận báo cáo hẹn lúc `at` đã gửi xong; bỏ qua nếu báo cáo vừa bị xóa */
+export async function markReportSent(botId: number, key: string, at: number) {
+  await inTransaction(async (conn) => {
+    const [rows] = await conn.query<RowDataPacket[]>(`SELECT report_runs FROM ${BOTS} WHERE id = ? FOR UPDATE`, [botId]);
+    const runs = parseRuns(rows[0]?.report_runs);
+    if (runs[key] === undefined || runs[key] >= at) return;
+    await conn.query(`UPDATE ${BOTS} SET report_runs = ? WHERE id = ?`, [JSON.stringify({ ...runs, [key]: at }), botId]);
+  });
 }
 
 /** Bỏ qua dữ liệu đang chờ: đặt mốc của mọi bảng về bản ghi mới nhất */

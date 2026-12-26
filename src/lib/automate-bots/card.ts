@@ -1,5 +1,5 @@
 import { buildHtml } from "./html";
-import type { BotSource, CardStyle } from "./shared";
+import { valueMapKey, type BotSource, type CardStyle } from "./shared";
 import type { SourceRow } from "./source";
 
 /**
@@ -60,7 +60,10 @@ export type ResponsiveGroup = {
 export type CardElement = CardHeader | ResponsiveGroup | TextBlock | CardTable | FactSet;
 
 /** Dữ liệu của 1 bảng nằm trên card */
-export type CardSection = { source: BotSource; rows: SourceRow[] };
+export type CardSection = {
+  source: Pick<BotSource, "title" | "dbKey" | "tableName" | "columns" | "columnLabels" | "valueMaps">;
+  rows: SourceRow[];
+};
 
 export type CardDesign = { name: string; cardStyle: CardStyle };
 
@@ -138,11 +141,16 @@ function buildList(headers: string[], data: string[][]): FactSet[] {
   }));
 }
 
-/** Tên cột hiển thị + nội dung từng ô dạng chữ */
+/** Tên cột hiển thị + nội dung từng ô dạng chữ, đã đổi theo valueMaps */
 function toCells({ source, rows }: CardSection) {
+  const maps = new Map(source.valueMaps.map((m) => [valueMapKey(m.column, m.from), m.to]));
+  const cell = (column: string, value: unknown) => {
+    const text = formatValue(value);
+    return maps.get(valueMapKey(column, text)) ?? text;
+  };
   return {
     headers: source.columns.map((c) => source.columnLabels[c] ?? c),
-    data: rows.map((r) => source.columns.map((c) => formatValue(r.values[c]))),
+    data: rows.map((r) => source.columns.map((c) => cell(c, r.values[c]))),
   };
 }
 

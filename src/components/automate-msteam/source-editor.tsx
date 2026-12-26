@@ -8,13 +8,16 @@ import {
   isDateType,
   isValidPeriod,
   type RowRule,
+  type ValueMap,
 } from "@/lib/automate-bots/shared";
-import { DATABASES, getDbName } from "@/lib/databases";
+import { getDbName } from "@/lib/databases";
 import type { DbKey, DbTable } from "@/lib/db";
 import styles from "../cau-hinh/teams-bot-config.module.css";
 import own from "./automate-bots.module.css";
 import PeriodField from "./period-field";
 import RowRules from "./row-rules";
+import TablePicker, { FILTER_FROM, type SchemaState } from "./table-picker";
+import ValueMaps from "./value-maps";
 
 /** 1 bảng đang nhập trên form */
 export type SourceDraft = {
@@ -35,10 +38,9 @@ export type SourceDraft = {
   onlyRules: RowRule[];
   /** Dòng khớp bất kỳ điều kiện nào thì không gửi */
   skipRules: RowRule[];
+  /** Đổi nội dung hiển thị trên Teams */
+  valueMaps: ValueMap[];
 };
-
-/** Danh sách bảng của 1 database; undefined = đang tải */
-export type SchemaState = { tables?: DbTable[]; error?: string };
 
 const isIncomplete = (r: RowRule) => !r.column || r.values.length === 0;
 
@@ -52,6 +54,7 @@ export function missingInSource(s: SourceDraft): string[] {
     s.periodMin !== 0 && !isValidPeriod(s.periodMin) && "chu kỳ gửi",
     s.onlyRules.some(isIncomplete) && "cột hoặc giá trị của điều kiện gửi",
     s.skipRules.some(isIncomplete) && "cột hoặc giá trị của điều kiện bỏ qua",
+    s.valueMaps.some((m) => !m.column || !m.from.trim() || !m.to.trim()) && "cột hoặc giá trị của nội dung cần đổi",
   ].filter((x) => x !== false);
 }
 
@@ -63,9 +66,6 @@ function guessCursor(table: DbTable): string {
   if (primary.length === 1 && isCursorType(primary[0].type)) return primary[0].name;
   return "";
 }
-
-/** Ít mục hơn mức này thì không cần ô lọc */
-const FILTER_FROM = 12;
 
 type Props = {
   index: number;
@@ -85,19 +85,13 @@ export default function SourceEditor(props: Props) {
   const { index, source, defaultOpen, schema, usedTables, canRemove, onChange, onRemove, onReloadSchema } = props;
   const uid = useId();
   const [open, setOpen] = useState(defaultOpen);
-  const [tableSearch, setTableSearch] = useState("");
   const [columnSearch, setColumnSearch] = useState("");
 
   const { dbKey, tableName, columns, cursorColumn, periodMin } = source;
-  const tables = schema?.tables;
-  const table = tables?.find((t) => t.name === tableName);
+  const table = schema?.tables?.find((t) => t.name === tableName);
   const cursorInfo = table?.columns.find((c) => c.name === cursorColumn);
   const missing = missingInSource(source);
 
-  const tableKeyword = tableSearch.trim().toLowerCase();
-  const visibleTables = (tables ?? []).filter(
-    (t) => t.name === tableName || (!usedTables.includes(t.name) && t.name.toLowerCase().includes(tableKeyword))
-  );
   const columnKeyword = columnSearch.trim().toLowerCase();
   const visibleColumns = (table?.columns ?? []).filter((c) => c.name.toLowerCase().includes(columnKeyword));
 
@@ -106,14 +100,20 @@ export default function SourceEditor(props: Props) {
   const cursorIsAuto = !!guessed && !isDateType(guessed.type) && cursorColumn === guessed.name;
 
   function chooseDb(next: DbKey) {
-    if (next === dbKey) return;
-    setTableSearch("");
     setColumnSearch("");
-    onChange({ dbKey: next, tableName: "", columns: [], columnLabels: {}, cursorColumn: "", onlyRules: [], skipRules: [] });
+    onChange({
+      dbKey: next,
+      tableName: "",
+      columns: [],
+      columnLabels: {},
+      cursorColumn: "",
+      onlyRules: [],
+      skipRules: [],
+      valueMaps: [],
+    });
   }
 
-  function chooseTable(next: string) {
-    const nextTable = tables?.find((t) => t.name === next);
+  function chooseTable(next: string, nextTable?: DbTable) {
     setColumnSearch("");
     onChange({
       tableName: next,
@@ -122,6 +122,7 @@ export default function SourceEditor(props: Props) {
       cursorColumn: nextTable ? guessCursor(nextTable) : "",
       onlyRules: [],
       skipRules: [],
+      valueMaps: [],
     });
   }
 
@@ -142,6 +143,7 @@ export default function SourceEditor(props: Props) {
     periodMin > 0 ? `Mỗi ${formatPeriod(periodMin)}` : "Gửi ngay",
     source.onlyRules.length > 0 && `${source.onlyRules.length} điều kiện gửi`,
     source.skipRules.length > 0 && `${source.skipRules.length} điều kiện bỏ qua`,
+    source.valueMaps.length > 0 && `Đổi ${source.valueMaps.length} nội dung`,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -204,69 +206,15 @@ export default function SourceEditor(props: Props) {
 
       {open && (
         <div className={own.sourceBody}>
-          <div className={styles.field}>
-            <span className={styles.label}>Database</span>
-            <div className={styles.chips} style={{ marginTop: 0 }}>
-              {DATABASES.map((d) => (
-                <button
-                  key={d.key}
-                  type="button"
-                  className={`${styles.chip} ${d.key === dbKey ? styles.chipOn : ""}`}
-                  aria-pressed={d.key === dbKey}
-                  onClick={() => chooseDb(d.key)}
-                >
-                  {d.name}
-                </button>
-              ))}
-            </div>
-            {schema?.error && (
-              <div className={styles.error}>
-                {schema.error}{" "}
-                <button type="button" className={styles.linkBtnInline} onClick={onReloadSchema}>
-                  Thử lại
-                </button>
-              </div>
-            )}
-          </div>
-
-          {dbKey && !schema?.error && (
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor={`${uid}-table`}>
-                Bảng
-              </label>
-              {!tables ? (
-                <div className={styles.sub}>Đang tải danh sách bảng...</div>
-              ) : (
-                <div className={styles.row}>
-                  {tables.length > FILTER_FROM && (
-                    <input
-                      className={styles.input}
-                      type="search"
-                      value={tableSearch}
-                      placeholder="Gõ để lọc tên bảng..."
-                      aria-label="Lọc tên bảng"
-                      onChange={(e) => setTableSearch(e.target.value)}
-                    />
-                  )}
-                  <select
-                    id={`${uid}-table`}
-                    className={styles.input}
-                    value={tableName}
-                    onChange={(e) => chooseTable(e.target.value)}
-                  >
-                    <option value="">-- Chọn bảng ({visibleTables.length}) --</option>
-                    {/* Bảng đã lưu nhưng không còn trong database */}
-                    {tableName && !table && <option value={tableName}>{tableName} (không tìm thấy)</option>}
-                    {visibleTables.map((t) => (
-                      <option key={t.name} value={t.name}>
-                        {t.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-            </div>
-          )}
+          <TablePicker
+            dbKey={dbKey}
+            tableName={tableName}
+            schema={schema}
+            usedTables={usedTables}
+            onDbChange={chooseDb}
+            onTableChange={chooseTable}
+            onReloadSchema={onReloadSchema}
+          />
 
           {table && (
             <>
@@ -336,6 +284,7 @@ export default function SourceEditor(props: Props) {
                 rules={source.skipRules}
                 onChange={(skipRules) => onChange({ skipRules })}
               />
+              <ValueMaps columns={columns} maps={source.valueMaps} onChange={(valueMaps) => onChange({ valueMaps })} />
 
               {!cursorIsAuto && cursorField}
 

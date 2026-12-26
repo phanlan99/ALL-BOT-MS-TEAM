@@ -10,11 +10,14 @@ import {
   type HeaderColor,
   type PublicBot,
 } from "@/lib/automate-bots/shared";
+import { REPORT_LIMITS } from "@/lib/automate-bots/report-types";
 import type { DbKey, DbTable } from "@/lib/db";
 import styles from "../cau-hinh/teams-bot-config.module.css";
 import own from "./automate-bots.module.css";
 import CardPreview from "./card-preview";
-import SourceEditor, { missingInSource, type SchemaState, type SourceDraft } from "./source-editor";
+import ReportEditor, { emptyReport, missingInReport, type ReportDraft } from "./report-editor";
+import SourceEditor, { missingInSource, type SourceDraft } from "./source-editor";
+import type { SchemaState } from "./table-picker";
 
 type Props = {
   /** null = tạo mới */
@@ -32,7 +35,7 @@ const SWATCH: Record<HeaderColor, string> = {
   attention: "#d13438",
 };
 
-const STEPS = ["Kênh Teams", "Dữ liệu", "Hiển thị & lưu"];
+const STEPS = ["Kênh Teams", "Dữ liệu", "Báo cáo", "Hiển thị & lưu"];
 
 const emptySource = (key: number, dbKey: DbKey | null, periodMin = 0): SourceDraft => ({
   key,
@@ -45,6 +48,7 @@ const emptySource = (key: number, dbKey: DbKey | null, periodMin = 0): SourceDra
   periodMin,
   onlyRules: [],
   skipRules: [],
+  valueMaps: [],
 });
 
 /** Dữ liệu 1 bảng gửi lên API (bỏ khóa tạm của React) */
@@ -58,22 +62,14 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
   const [webhookUrl, setWebhookUrl] = useState("");
   const [sources, setSources] = useState<SourceDraft[]>(() =>
     bot
-      ? bot.sources.map(({ id, title, dbKey, tableName, columns, columnLabels, cursorColumn, periodMin, onlyRules, skipRules }, key) => ({
-          key,
-          id,
-          title,
-          dbKey,
-          tableName,
-          columns,
-          columnLabels,
-          cursorColumn,
-          periodMin,
-          onlyRules,
-          skipRules,
-        }))
+      ? // Bỏ mốc đang chạy, form không sửa phần này
+        bot.sources.map(({ lastCursor: _cursor, lastPeriodAt: _period, ...source }, key) => ({ ...source, key }))
       : [emptySource(0, null)]
   );
   const nextKey = useRef(sources.length);
+  const [reports, setReports] = useState<ReportDraft[]>(bot?.reports ?? []);
+  // Báo cáo đã lưu thì thu gọn sẵn, mới thêm thì mở
+  const savedReports = useRef(new Set(bot?.reports.map((r) => r.id)));
   const [intervalSec, setIntervalSec] = useState(bot?.intervalSec ?? BOT_LIMITS.intervalSec.default);
   const [maxPerCycle, setMaxPerCycle] = useState(bot?.maxPerCycle ?? BOT_LIMITS.maxPerCycle.default);
   const [mergeCards, setMergeCards] = useState(bot?.mergeCards ?? true);
@@ -101,10 +97,10 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
   }, []);
 
   useEffect(() => {
-    for (const { dbKey } of sources) {
+    for (const { dbKey } of [...sources, ...reports]) {
       if (dbKey && !requested.current.has(dbKey)) loadSchema(dbKey);
     }
-  }, [sources, loadSchema]);
+  }, [sources, reports, loadSchema]);
 
   function updateSource(key: number, patch: Partial<SourceDraft>) {
     setSources((prev) => prev.map((s) => (s.key === key ? { ...s, ...patch } : s)));
@@ -116,13 +112,30 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
     setSources([...sources, emptySource(nextKey.current++, last?.dbKey ?? null, last?.periodMin)]);
   }
 
+  const updateReport = (id: string, patch: Partial<ReportDraft>) =>
+    setReports((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+
+  function addReport() {
+    const near = reports[reports.length - 1] ?? sources[sources.length - 1];
+    setReports([...reports, emptyReport(near?.dbKey ?? null)]);
+  }
+
   const updateStyle = (patch: Partial<CardStyle>) => setCardStyle((prev) => ({ ...prev, ...patch }));
 
   // Chỉ xem trước các bảng đã nhập đủ
   const readySources = sources.filter((s) => missingInSource(s).length === 0);
-  const previewRequest = readySources.length
-    ? JSON.stringify({ action: "preview", name, sources: readySources.map(toPayload), mergeCards, cardStyle })
-    : null;
+  const readyReports = reports.filter((r) => missingInReport(r).length === 0);
+  const previewRequest =
+    readySources.length + readyReports.length > 0
+      ? JSON.stringify({
+          action: "preview",
+          name,
+          sources: readySources.map(toPayload),
+          reports: readyReports,
+          mergeCards,
+          cardStyle,
+        })
+      : null;
 
   // Mục còn thiếu của từng bước, cùng thứ tự với STEPS
   const stepMissing = [
@@ -131,6 +144,13 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
       const items = missingInSource(s);
       return items.length ? [`${items.join(", ")} (bảng ${i + 1})`] : [];
     }),
+    [
+      ...(sources.length + reports.length === 0 ? ["ít nhất 1 bảng dữ liệu hoặc 1 báo cáo"] : []),
+      ...reports.flatMap((r, i) => {
+        const items = missingInReport(r);
+        return items.length ? [`${items.join(", ")} (báo cáo ${i + 1})`] : [];
+      }),
+    ],
     [],
   ];
   const missing = stepMissing.flat();
@@ -157,6 +177,7 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
           name,
           webhookUrl: webhookUrl.trim() || undefined,
           sources: sources.map(toPayload),
+          reports,
           cardStyle,
           intervalSec,
           maxPerCycle,
@@ -238,6 +259,11 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
 
       {/* Chỉ ẩn chứ không gỡ, để giữ trạng thái mở / thu gọn và ô lọc của từng bảng */}
       <div hidden={step !== 1}>
+        <div className={styles.sub}>
+          {sources.length > 0
+            ? "Gửi từng dòng dữ liệu mới của các bảng dưới đây. Nếu chỉ cần báo cáo tổng hợp, bấm Bỏ rồi sang bước Báo cáo."
+            : "Bot này không gửi từng dòng dữ liệu, chỉ gửi báo cáo ở bước sau."}
+        </div>
         {sources.map((s, i) => (
           <SourceEditor
             key={s.key}
@@ -246,7 +272,7 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
             defaultOpen={s.id === undefined || sources.length === 1}
             schema={s.dbKey ? schemas[s.dbKey] : undefined}
             usedTables={sources.filter((o) => o.key !== s.key && o.dbKey === s.dbKey).map((o) => o.tableName)}
-            canRemove={sources.length > 1}
+            canRemove
             onChange={(patch) => updateSource(s.key, patch)}
             onRemove={() => setSources(sources.filter((o) => o.key !== s.key))}
             onReloadSchema={() => s.dbKey && loadSchema(s.dbKey)}
@@ -254,7 +280,7 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
         ))}
         {sources.length < BOT_LIMITS.sources && (
           <button type="button" className={own.addSource} style={{ marginTop: 12 }} onClick={addSource}>
-            ＋ Thêm bảng khác
+            {sources.length > 0 ? "＋ Thêm bảng khác" : "＋ Thêm bảng dữ liệu"}
           </button>
         )}
 
@@ -275,7 +301,30 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
         )}
       </div>
 
-      {step === 2 && (
+      <div hidden={step !== 2}>
+        <div className={styles.sub}>
+          Không bắt buộc. Báo cáo đếm số dữ liệu theo ngày, tuần, tháng rồi gửi 1 bảng tổng hợp vào giờ hẹn.
+        </div>
+        {reports.map((r, i) => (
+          <ReportEditor
+            key={r.id}
+            index={i}
+            report={r}
+            defaultOpen={!savedReports.current.has(r.id) || reports.length === 1}
+            schema={r.dbKey ? schemas[r.dbKey] : undefined}
+            onChange={(patch) => updateReport(r.id, patch)}
+            onRemove={() => setReports(reports.filter((o) => o.id !== r.id))}
+            onReloadSchema={() => r.dbKey && loadSchema(r.dbKey)}
+          />
+        ))}
+        {reports.length < REPORT_LIMITS.reports && (
+          <button type="button" className={own.addSource} style={{ marginTop: 12 }} onClick={addReport}>
+            ＋ Thêm báo cáo
+          </button>
+        )}
+      </div>
+
+      {step === 3 && (
         <>
           <div className={styles.field}>
             <span className={styles.label}>Kiểu hiển thị</span>

@@ -2,10 +2,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { formatPeriod, nextPeriodAt, type PublicBot } from "@/lib/automate-bots/shared";
+import { isSendTime, nextDueAt } from "@/lib/automate-bots/report-types";
 import { getDbName } from "@/lib/databases";
 import styles from "../cau-hinh/teams-bot-config.module.css";
 import own from "./automate-bots.module.css";
 import BotForm from "./bot-form";
+import { kindsText } from "./report-editor";
 
 const REFRESH_MS = 5000;
 
@@ -179,10 +181,16 @@ function BotCard({ bot, busy, onToggle, onEdit, onRun, onSkip, onDelete }: BotCa
     ? [
         status.lastError,
         ...bot.sources.map((s) => status.sourceErrors[s.id] && `${s.title || s.tableName}: ${status.sourceErrors[s.id]}`),
+        ...status.reportErrors,
       ].filter(Boolean)
     : [];
   const state = !bot.enabled ? "idle" : errors.length ? "fail" : "ok";
-  const periods = [...new Set(bot.sources.map((s) => periodText(s.periodMin)))].join(", ");
+  const summary = [
+    bot.sources.length > 0 && `${bot.sources.length} bảng`,
+    bot.sources.length > 0 && [...new Set(bot.sources.map((s) => periodText(s.periodMin)))].join(", "),
+    bot.reports.length > 0 && `${bot.reports.length} báo cáo`,
+    status.lastSuccessAt && `Gửi gần nhất ${fmt(status.lastSuccessAt)}`,
+  ];
 
   return (
     <div className={`${styles.card} ${own.bot}`}>
@@ -196,10 +204,7 @@ function BotCard({ bot, busy, onToggle, onEdit, onRun, onSkip, onDelete }: BotCa
               {state === "idle" && "Đang tắt"}
             </span>
           </div>
-          <div className={styles.sub}>
-            {bot.sources.length} bảng · {periods}
-            {status.lastSuccessAt && ` · Gửi gần nhất ${fmt(status.lastSuccessAt)}`}
-          </div>
+          <div className={styles.sub}>{summary.filter(Boolean).join(" · ")}</div>
         </div>
 
         <div className={own.botActions}>
@@ -249,11 +254,30 @@ function BotCard({ bot, busy, onToggle, onEdit, onRun, onSkip, onDelete }: BotCa
                   Chỉ gửi khi {r.column} là: {r.values.join(", ")}
                 </div>
               ))}
+              {s.valueMaps.length > 0 && (
+                <div className={styles.sub}>
+                  Đổi nội dung: {s.valueMaps.map((m) => `${m.column} "${m.from}" → "${m.to}"`).join(", ")}
+                </div>
+              )}
               {s.skipRules.map((r) => (
                 <div key={r.column} className={styles.sub}>
                   Bỏ qua khi {r.column} là: {r.values.join(", ")}
                 </div>
               ))}
+            </div>
+          ))}
+
+          {bot.reports.map((r) => (
+            <div key={r.id} className={own.source}>
+              <b>{r.title || r.tableName}</b>
+              <div className={styles.sub}>
+                {kindsText(r.kinds)} · {getDbName(r.dbKey)} · {r.tableName} · {r.sections.length} bảng thống kê
+              </div>
+              {bot.enabled && isSendTime(r.sendTime) && r.kinds.length > 0 && (
+                <div className={styles.sub}>
+                  Lần kế tiếp {fmt(Math.min(...r.kinds.map((k) => nextDueAt(k, r, Date.now()))))}
+                </div>
+              )}
             </div>
           ))}
 
