@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "ALARM DNC",
-  description: "Alarm DNC Dashboard",
+  title: "BOT AUTOMATE",
+  description: "Bot Automate Dashboard",
 };
 
 // Layout gốc để trống – Sidebar được gắn riêng ở từng page để tự custom

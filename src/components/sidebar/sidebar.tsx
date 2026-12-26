@@ -90,7 +90,7 @@ function SidebarItem({ item, depth }: { item: NavItem; depth: number }) {
 
 export default function Sidebar({
   sections = sidebarSections,
-  title = "ALARM DNC",
+  title = "BOT AUTOMATE",
   subtitle = "DASHBOARD SERVER",
 }: SidebarProps) {
   return (
