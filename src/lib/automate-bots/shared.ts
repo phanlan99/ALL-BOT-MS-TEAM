@@ -68,7 +68,7 @@ export function nextPeriodAt(periodMin: number, after: number): number {
 
 /* ---------- Thiết kế card ---------- */
 
-/** Màu phần đầu card = "style" có sẵn của Adaptive Card (Teams không cho đặt mã màu tùy ý) */
+/** 5 màu "style" có sẵn của Adaptive Card (card trên Teams không cho đặt mã màu tùy ý) */
 export const HEADER_COLORS = [
   { key: "emphasis", label: "Xám" },
   { key: "accent", label: "Xanh dương" },
@@ -77,11 +77,56 @@ export const HEADER_COLORS = [
   { key: "attention", label: "Đỏ" },
 ] as const;
 
-export type HeaderColor = (typeof HEADER_COLORS)[number]["key"];
+export type BaseColor = (typeof HEADER_COLORS)[number]["key"];
+
+/** Màu gợi ý thêm. Tin nhắn HTML hiện đúng màu, card thì đổi sang màu gần nhất: xem toCardColor() */
+export const EXTRA_COLORS = [
+  { key: "#f7b26a", label: "Cam" },
+  { key: "#f4a6c8", label: "Hồng" },
+  { key: "#c3a6e8", label: "Tím" },
+  { key: "#7fd6cc", label: "Xanh ngọc" },
+  { key: "#8fd3f4", label: "Xanh da trời" },
+  { key: "#1f4e79", label: "Xanh đậm" },
+  { key: "#2e6b3f", label: "Xanh rêu" },
+  { key: "#8b1e2d", label: "Đỏ đô" },
+  { key: "#a9744f", label: "Nâu" },
+  { key: "#333333", label: "Đen" },
+] as const;
+
+export type HexColor = `#${string}`;
+export const isHexColor = (value: unknown): value is HexColor =>
+  typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
+
+export type HeaderColor = BaseColor | HexColor;
+
+const toRgb = (hex: HexColor) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+
+/** Màu "style" gần nhất với màu đã chọn, dùng cho card */
+export function toCardColor(color: HeaderColor): BaseColor {
+  if (!isHexColor(color)) return color;
+  const [r, g, b] = toRgb(color);
+  const max = Math.max(r, g, b);
+  const range = max - Math.min(r, g, b);
+  if (range < 0.12) return "emphasis"; // trắng, xám, đen
+  const sector = max === r ? (g - b) / range : max === g ? (b - r) / range + 2 : (r - g) / range + 4;
+  const hue = (sector * 60 + 360) % 360;
+  if (hue < 18 || hue >= 290) return "attention";
+  if (hue < 68) return "warning";
+  return hue < 165 ? "good" : "accent";
+}
+
+/** Chữ đen hay trắng thì dễ đọc hơn trên nền này (độ tương phản theo WCAG) */
+export function textColorOn(background: HexColor): "#242424" | "#ffffff" {
+  const [r, g, b] = toRgb(background).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const darkText = 0.0176; // độ sáng của #242424
+  return (luminance + 0.05) / (darkText + 0.05) >= 1.05 / (luminance + 0.05) ? "#242424" : "#ffffff";
+}
 
 /** Màu riêng của 1 bảng; rỗng = theo màu chung của card */
 export type TableColor = HeaderColor | "";
-export const toTableColor = (value: unknown): TableColor => HEADER_COLORS.find((c) => c.key === value)?.key ?? "";
+export const toTableColor = (value: unknown): TableColor =>
+  isHexColor(value) ? (value.toLowerCase() as HexColor) : (HEADER_COLORS.find((c) => c.key === value)?.key ?? "");
 
 export const CARD_LAYOUTS = [
   { key: "scroll", label: "Bảng kéo ngang", hint: "Hợp với bảng nhiều cột. Cần chỉnh flow Power Automate 1 lần." },
@@ -125,7 +170,7 @@ export function toCardStyle(value: unknown): CardStyle {
   const bool = (x: unknown, fallback: boolean) => (typeof x === "boolean" ? x : fallback);
   return {
     layout: CARD_LAYOUTS.find((l) => l.key === v.layout)?.key ?? d.layout,
-    headerColor: HEADER_COLORS.find((c) => c.key === v.headerColor)?.key ?? d.headerColor,
+    headerColor: toTableColor(v.headerColor) || d.headerColor,
     subtitle: text(v.subtitle),
     showCount: bool(v.showCount, d.showCount),
     showTime: bool(v.showTime, d.showTime),

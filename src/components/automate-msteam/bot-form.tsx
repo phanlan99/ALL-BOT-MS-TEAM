@@ -6,6 +6,7 @@ import {
   CARD_LAYOUTS,
   DEFAULT_CARD_STYLE,
   type CardStyle,
+  isHexColor,
   type TableColor,
   type PublicBot,
 } from "@/lib/automate-bots/shared";
@@ -393,6 +394,14 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
                   Kiểu Danh sách chỉ hiện màu ở tiêu đề bảng. Hãy đặt tiêu đề cho bảng có màu riêng để thấy màu.
                 </div>
               )}
+            </div>
+          )}
+
+          {[cardStyle.headerColor, ...colorTables.map((t) => t.color)].some(isHexColor) && (
+            <div className={cardStyle.layout === "scroll" ? styles.sub : own.warn}>
+              {cardStyle.layout === "scroll"
+                ? "Màu hiện đúng như đã chọn khi flow đã chỉnh để đăng Bảng kéo ngang. Flow chưa chỉnh thì Teams dùng màu gần nhất trong 5 màu có sẵn."
+                : "Kiểu hiển thị này chỉ có 5 màu đầu tiên, màu khác được đổi sang màu gần nhất. Muốn đúng màu, hãy chọn kiểu Bảng kéo ngang."}
             </div>
           )}
 

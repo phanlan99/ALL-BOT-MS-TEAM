@@ -1,4 +1,4 @@
-import type { HeaderColor } from "./shared";
+import { isHexColor, textColorOn, type BaseColor, type HeaderColor, type HexColor } from "./shared";
 
 /**
  * Bản HTML của tin nhắn, dùng cho flow Power Automate đăng bằng "Post message in a chat or channel".
@@ -8,7 +8,7 @@ import type { HeaderColor } from "./shared";
 /** Giá trị ngắn hơn mức này luôn nằm trên 1 hàng */
 const NO_WRAP_CHARS = 40;
 
-const HEADER_BACKGROUND: Record<HeaderColor, string> = {
+const HEADER_BACKGROUND: Record<BaseColor, HexColor> = {
   emphasis: "#d9d9d9",
   accent: "#cfe4fa",
   good: "#d5ebc0",
@@ -43,7 +43,8 @@ function cellText(text: string) {
 
 function buildTable({ headers, data, headerColor }: HtmlMessage["sections"][number], gridLines: boolean) {
   // Đặt cả màu nền lẫn màu chữ để Teams giao diện tối vẫn đọc được
-  const headerStyle = `background-color:${HEADER_BACKGROUND[headerColor]};color:#242424`;
+  const background = isHexColor(headerColor) ? headerColor : HEADER_BACKGROUND[headerColor];
+  const headerStyle = `background-color:${background};color:${textColorOn(background)}`;
   const head = headers.map((h) => `<th style="${headerStyle}">${cellText(h)}</th>`).join("");
   const body = data.map((row) => `<tr>${row.map((v) => `<td>${cellText(v)}</td>`).join("")}</tr>`).join("");
   return `<table border="${gridLines ? 1 : 0}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;

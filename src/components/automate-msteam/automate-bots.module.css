@@ -69,14 +69,6 @@
   font-size: 12.5px;
   color: #a3abb6;
 }
-.swatch {
-  display: inline-block;
-  width: 12px;
-  height: 12px;
-  margin-right: 6px;
-  border-radius: 3px;
-  vertical-align: -1px;
-}
 
 /* ---------- Form ---------- */
 .toolbar {
@@ -122,6 +114,40 @@
 .danger:disabled {
   opacity: 0.6;
   cursor: default;
+}
+
+/* ---------- Chọn màu ---------- */
+.colors {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.color {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid #5a6270;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.color[aria-pressed="true"],
+.color:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+.customColor {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.customColor input {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
 }
 
 /* ---------- Màu riêng từng bảng ---------- */

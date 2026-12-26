@@ -1,5 +1,5 @@
 import { buildHtml } from "./html";
-import { valueMapper, type BotSource, type CardStyle, type TableColor } from "./shared";
+import { toCardColor, valueMapper, type BotSource, type CardStyle, type TableColor } from "./shared";
 import type { SourceRow } from "./source";
 
 /**
@@ -129,7 +129,8 @@ function columnWidths(headers: string[], data: string[][]) {
 /** Bảng: hàng đầu là tên cột (hoặc tên hiển thị đã đặt), mỗi bản ghi 1 hàng */
 function buildTable(headers: string[], data: string[][], style: CardStyle, color: TableColor): CardTable {
   // Không chọn màu riêng: cùng màu với đầu card; đầu card màu xám thì dùng xanh dương cho nổi
-  const headerStyle = color || (style.headerColor === "emphasis" ? "accent" : style.headerColor);
+  const shared = toCardColor(style.headerColor);
+  const headerStyle = color ? toCardColor(color) : shared === "emphasis" ? "accent" : shared;
   return {
     type: "Table",
     firstRowAsHeaders: true,
@@ -188,7 +189,7 @@ function buildSection(section: CardSection, style: CardStyle): CardElement[] {
   const text: TextBlock = { type: "TextBlock", text: title, weight: "Bolder", wrap: true };
   // Tiêu đề nằm trên dải màu riêng, để dạng danh sách (không có hàng tiêu đề) vẫn phân biệt được
   const color = section.source.headerColor;
-  if (color) return [{ type: "Container", style: color, bleed: true, spacing: "Large", items: [text] }, ...content];
+  if (color) return [{ type: "Container", style: toCardColor(color), bleed: true, spacing: "Large", items: [text] }, ...content];
   return [{ ...text, spacing: "Large" }, ...content];
 }
 
@@ -208,7 +209,7 @@ function buildHeader({ name, subtitle, info }: HeaderTexts, style: CardStyle): C
   if (subtitle) items.push({ type: "TextBlock", text: subtitle, spacing: "None", wrap: true });
   if (info) items.push({ type: "TextBlock", text: info, size: "Small", isSubtle: true, spacing: "None", wrap: true });
 
-  return { type: "Container", style: style.headerColor, bleed: true, items };
+  return { type: "Container", style: toCardColor(style.headerColor), bleed: true, items };
 }
 
 function buildCard(design: CardDesign, sections: CardSection[], isTest: boolean) {
