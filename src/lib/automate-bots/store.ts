@@ -22,7 +22,7 @@ import { getLatestCursor, validateSource } from "./source";
 const BOTS = "dnc_automate_bots";
 const SOURCES = "dnc_automate_bot_sources";
 // Đổi số phiên bản trong tên khi createTables() thay đổi, để dev hot-reload chạy lại bước cập nhật bảng
-const g = globalThis as unknown as { _automateBotsSchemaV4?: Promise<void> };
+const g = globalThis as unknown as { _automateBotsSchemaV5?: Promise<void> };
 
 async function inTransaction<T>(work: (conn: PoolConnection) => Promise<T>): Promise<T> {
   const conn = await getPool().getConnection();
@@ -86,6 +86,9 @@ async function createTables() {
   await addColumnIfMissing(SOURCES, "title", "VARCHAR(100) NOT NULL DEFAULT '' AFTER sort_order");
   await addColumnIfMissing(BOTS, "card_style", "TEXT NULL AFTER merge_cards");
   await addColumnIfMissing(SOURCES, "column_labels", "TEXT NULL AFTER columns_json");
+  // period_min mặc định 0 = bảng đã có vẫn gửi ngay như cũ
+  await addColumnIfMissing(SOURCES, "period_min", "INT NOT NULL DEFAULT 0");
+  await addColumnIfMissing(SOURCES, "last_period_at", "BIGINT NULL");
 
   // Chuyển bot phiên bản cũ sang bảng mới, giữ nguyên mốc đang chạy.
   // Xóa last_cursor cũ để tiến trình còn chạy mã cũ (nếu có) ngừng gửi, tránh gửi trùng.
@@ -113,8 +116,8 @@ async function createTables() {
 
 /** Chỉ chạy 1 lần / process; lỗi thì lần gọi sau thử lại */
 function ensureTables(): Promise<void> {
-  return (g._automateBotsSchemaV4 ??= createTables().catch((e) => {
-    g._automateBotsSchemaV4 = undefined;
+  return (g._automateBotsSchemaV5 ??= createTables().catch((e) => {
+    g._automateBotsSchemaV5 = undefined;
     throw e;
   }));
 }
@@ -146,6 +149,8 @@ function toSource(r: RowDataPacket): SavedSource {
     columnLabels: toColumnLabels(parseJson(r.column_labels), columns),
     cursorColumn: String(r.cursor_column),
     lastCursor: r.last_cursor ?? null,
+    periodMin: Number(r.period_min),
+    lastPeriodAt: r.last_period_at == null ? null : Number(r.last_period_at),
   };
 }
 
@@ -199,6 +204,8 @@ type PlannedSource = SourceInput & {
   keepId?: number;
   /** undefined = giữ mốc đang chạy */
   lastCursor?: string | null;
+  /** undefined = giữ chu kỳ đang chạy */
+  lastPeriodAt?: number | null;
 };
 
 /** Xác định mốc cho từng bảng trước khi ghi */
@@ -220,6 +227,8 @@ async function planSource(
 
   try {
     if (validate) await validateSource(planned);
+    // Bảng mới, bot vừa bật lại hoặc vừa đổi chu kỳ: chờ tới giờ gửi kế tiếp
+    if (!kept || !cur?.enabled || kept.periodMin !== source.periodMin) planned.lastPeriodAt = Date.now();
     if (!enabled) planned.lastCursor = null;
     // Bảng mới thêm hoặc bot vừa bật lại: bắt đầu từ dữ liệu mới nhất, không gửi dồn dữ liệu cũ
     else if (!kept || !cur?.enabled || kept.lastCursor == null) planned.lastCursor = await getLatestCursor(planned);
@@ -289,7 +298,9 @@ export async function saveBot(id: number | null, input: BotInput): Promise<numbe
         columns_json: JSON.stringify(p.columns),
         column_labels: JSON.stringify(p.columnLabels),
         cursor_column: p.cursorColumn,
+        period_min: p.periodMin,
       };
+      if (p.lastPeriodAt !== undefined) row.last_period_at = p.lastPeriodAt;
       if (p.lastCursor !== undefined) row.last_cursor = p.lastCursor;
       if (p.keepId == null) await conn.query(`INSERT INTO ${SOURCES} SET ?`, [row]);
       else await conn.query(`UPDATE ${SOURCES} SET ? WHERE id = ?`, [row, p.keepId]);
@@ -316,6 +327,14 @@ export async function moveCursor(sourceId: number, from: string, to: string): Pr
     [to, sourceId, from]
   );
   return res.affectedRows > 0;
+}
+
+/** Ghi nhận bảng gửi theo chu kỳ đã xong lượt lúc `at`; không ghi lùi nếu người dùng vừa lưu lại bot */
+export async function markPeriodDone(sourceId: number, at: number) {
+  await getPool().query(
+    `UPDATE ${SOURCES} SET last_period_at = ? WHERE id = ? AND (last_period_at IS NULL OR last_period_at < ?)`,
+    [at, sourceId, at]
+  );
 }
 
 /** Bỏ qua dữ liệu đang chờ: đặt mốc của mọi bảng về bản ghi mới nhất */

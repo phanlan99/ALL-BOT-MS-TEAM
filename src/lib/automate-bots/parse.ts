@@ -1,5 +1,5 @@
 import { isDbKey } from "../db-pool";
-import { BOT_LIMITS, toCardStyle, toColumnLabels, type BotInput, type SourceInput } from "./shared";
+import { BOT_LIMITS, MAX_PERIOD_MIN, toCardStyle, toColumnLabels, type BotInput, type SourceInput } from "./shared";
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
@@ -23,6 +23,7 @@ function parseSource(value: unknown): SourceInput {
     columns,
     columnLabels: toColumnLabels(v.columnLabels, columns),
     cursorColumn: str(v.cursorColumn) ?? "",
+    periodMin: Math.min(Math.max(Math.round(num(v.periodMin) ?? 0), 0), MAX_PERIOD_MIN),
   };
 }
 

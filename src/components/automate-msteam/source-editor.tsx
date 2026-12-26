@@ -1,7 +1,13 @@
 "use client";
 
 import { useId, useState } from "react";
-import { BOT_LIMITS, isCursorType, isDateType } from "@/lib/automate-bots/shared";
+import {
+  BOT_LIMITS,
+  formatPeriod,
+  isCursorType,
+  isDateType,
+  PERIOD_OPTIONS,
+} from "@/lib/automate-bots/shared";
 import { DATABASES, getDbName } from "@/lib/databases";
 import type { DbKey, DbTable } from "@/lib/db";
 import styles from "../cau-hinh/teams-bot-config.module.css";
@@ -20,6 +26,8 @@ export type SourceDraft = {
   /** Tên hiển thị theo tên cột */
   columnLabels: Record<string, string>;
   cursorColumn: string;
+  /** 0 = gửi ngay; > 0 = gửi mỗi N phút */
+  periodMin: number;
 };
 
 /** Danh sách bảng của 1 database; undefined = đang tải */
@@ -44,9 +52,14 @@ function guessCursor(table: DbTable): string {
   return "";
 }
 
+/** Ít mục hơn mức này thì không cần ô lọc */
+const FILTER_FROM = 12;
+
 type Props = {
   index: number;
   source: SourceDraft;
+  /** Mở sẵn khi form vừa hiện */
+  defaultOpen: boolean;
   schema?: SchemaState;
   /** Các bảng cùng database đã được chọn ở mục khác */
   usedTables: string[];
@@ -57,14 +70,13 @@ type Props = {
 };
 
 export default function SourceEditor(props: Props) {
-  const { index, source, schema, usedTables, canRemove, onChange, onRemove, onReloadSchema } = props;
+  const { index, source, defaultOpen, schema, usedTables, canRemove, onChange, onRemove, onReloadSchema } = props;
   const uid = useId();
-  // Bảng đã lưu thì thu gọn sẵn để form ngắn
-  const [open, setOpen] = useState(source.id === undefined);
+  const [open, setOpen] = useState(defaultOpen);
   const [tableSearch, setTableSearch] = useState("");
   const [columnSearch, setColumnSearch] = useState("");
 
-  const { dbKey, tableName, columns, cursorColumn } = source;
+  const { dbKey, tableName, columns, cursorColumn, periodMin } = source;
   const tables = schema?.tables;
   const table = tables?.find((t) => t.name === tableName);
   const cursorInfo = table?.columns.find((c) => c.name === cursorColumn);
@@ -76,6 +88,16 @@ export default function SourceEditor(props: Props) {
   );
   const columnKeyword = columnSearch.trim().toLowerCase();
   const visibleColumns = (table?.columns ?? []).filter((c) => c.name.toLowerCase().includes(columnKeyword));
+
+  // Giữ chu kỳ đã lưu dù không còn trong danh sách chọn
+  const periodOptions =
+    periodMin === 0 || PERIOD_OPTIONS.includes(periodMin)
+      ? PERIOD_OPTIONS
+      : [...PERIOD_OPTIONS, periodMin].sort((a, b) => a - b);
+
+  // Đã tự chọn được cột ID thì đưa vào "Tùy chọn thêm"; còn lại phải để người dùng thấy và chọn
+  const guessed = table && table.columns.find((c) => c.name === guessCursor(table));
+  const cursorIsAuto = !!guessed && !isDateType(guessed.type) && cursorColumn === guessed.name;
 
   function chooseDb(next: DbKey) {
     if (next === dbKey) return;
@@ -106,6 +128,40 @@ export default function SourceEditor(props: Props) {
     setColumnsInOrder(next);
   }
 
+  const cursorField = (
+    <div className={styles.field}>
+      <label className={styles.label} htmlFor={`${uid}-cursor`}>
+        Cột nhận biết dữ liệu mới
+      </label>
+      <select
+        id={`${uid}-cursor`}
+        className={styles.input}
+        value={cursorColumn}
+        onChange={(e) => onChange({ cursorColumn: e.target.value })}
+      >
+        <option value="">-- Chọn cột --</option>
+        {table?.columns
+          .filter((c) => isCursorType(c.type))
+          .map((c) => (
+            <option key={c.name} value={c.name}>
+              {c.name} ({c.type})
+            </option>
+          ))}
+      </select>
+      <div className={styles.sub} style={{ marginTop: 0 }}>
+        Chọn cột có giá trị tăng dần, thường là ID tự tăng hoặc thời gian tạo.
+      </div>
+      {cursorInfo && isDateType(cursorInfo.type) && (
+        <div className={own.warn}>
+          Cột ngày giờ có thể sót bản ghi nếu nhiều dòng được ghi cùng lúc hoặc ghi trễ. Nên dùng ID tự tăng nếu bảng có.
+        </div>
+      )}
+      {cursorInfo && !cursorInfo.key && (
+        <div className={own.warn}>Cột này chưa có index: nếu bảng lớn, mỗi lượt quét sẽ chậm. Nên tăng chu kỳ quét.</div>
+      )}
+    </div>
+  );
+
   return (
     <div className={own.source}>
       <div className={own.sourceHead}>
@@ -114,37 +170,22 @@ export default function SourceEditor(props: Props) {
           <span>
             <b>
               Bảng {index + 1}
-              {tableName && dbKey && `: ${getDbName(dbKey)} · ${tableName}`}
+              {tableName && `: ${tableName}`}
             </b>
-            {source.title.trim() && <span className={own.summary}>Tiêu đề: {source.title}</span>}
             <span className={missing.length ? own.missing : own.summary}>
-              {missing.length ? `Còn thiếu: ${missing.join(", ")}` : `${columns.length} cột: ${columns.join(", ")}`}
+              {missing.length ? `Còn thiếu: ${missing.join(", ")}` : `${dbKey ? getDbName(dbKey) : ""} · ${columns.length} cột · ${periodMin > 0 ? `Mỗi ${formatPeriod(periodMin)}` : "Gửi ngay"}`}
             </span>
           </span>
         </button>
         {canRemove && (
           <button type="button" className={styles.linkBtn} onClick={onRemove} aria-label={`Bỏ bảng ${index + 1}`}>
-            Bỏ bảng này
+            Bỏ
           </button>
         )}
       </div>
 
       {open && (
         <div className={own.sourceBody}>
-          <div className={styles.field}>
-            <label className={styles.label} htmlFor={`${uid}-title`}>
-              Tiêu đề hiện phía trên bảng này (bỏ trống = không hiện)
-            </label>
-            <input
-              id={`${uid}-title`}
-              className={styles.input}
-              value={source.title}
-              maxLength={BOT_LIMITS.title}
-              placeholder="VD: Nội dung marking"
-              onChange={(e) => onChange({ title: e.target.value })}
-            />
-          </div>
-
           <div className={styles.field}>
             <span className={styles.label}>Database</span>
             <div className={styles.chips} style={{ marginTop: 0 }}>
@@ -179,14 +220,16 @@ export default function SourceEditor(props: Props) {
                 <div className={styles.sub}>Đang tải danh sách bảng...</div>
               ) : (
                 <div className={styles.row}>
-                  <input
-                    className={styles.input}
-                    type="search"
-                    value={tableSearch}
-                    placeholder="Lọc tên bảng..."
-                    aria-label="Lọc tên bảng"
-                    onChange={(e) => setTableSearch(e.target.value)}
-                  />
+                  {tables.length > FILTER_FROM && (
+                    <input
+                      className={styles.input}
+                      type="search"
+                      value={tableSearch}
+                      placeholder="Gõ để lọc tên bảng..."
+                      aria-label="Lọc tên bảng"
+                      onChange={(e) => setTableSearch(e.target.value)}
+                    />
+                  )}
                   <select
                     id={`${uid}-table`}
                     className={styles.input}
@@ -211,23 +254,25 @@ export default function SourceEditor(props: Props) {
             <>
               <div className={styles.field}>
                 <span className={styles.label}>
-                  Cột cần gửi (đã chọn {columns.length}/{table.columns.length}, tối đa {BOT_LIMITS.columns})
+                  Cột cần gửi (đã chọn {columns.length}, tối đa {BOT_LIMITS.columns})
                 </span>
                 <div className={own.toolbar}>
-                  <input
-                    className={styles.input}
-                    type="search"
-                    value={columnSearch}
-                    placeholder="Lọc tên cột..."
-                    aria-label="Lọc tên cột"
-                    onChange={(e) => setColumnSearch(e.target.value)}
-                  />
+                  {table.columns.length > FILTER_FROM && (
+                    <input
+                      className={styles.input}
+                      type="search"
+                      value={columnSearch}
+                      placeholder="Gõ để lọc tên cột..."
+                      aria-label="Lọc tên cột"
+                      onChange={(e) => setColumnSearch(e.target.value)}
+                    />
+                  )}
                   <button
                     type="button"
                     className={styles.linkBtnInline}
                     onClick={() => setColumnsInOrder(new Set([...columns, ...visibleColumns.map((c) => c.name)]))}
                   >
-                    Chọn các cột đang hiện
+                    {columnKeyword ? "Chọn các cột đang lọc" : "Chọn tất cả"}
                   </button>
                   <button type="button" className={styles.linkBtnInline} onClick={() => onChange({ columns: [] })}>
                     Bỏ chọn
@@ -235,12 +280,9 @@ export default function SourceEditor(props: Props) {
                 </div>
                 <div className={`${styles.fieldGrid} ${own.columnList}`}>
                   {visibleColumns.map((c) => (
-                    <label key={c.name} className={styles.fieldOption}>
+                    <label key={c.name} className={styles.fieldOption} title={c.type}>
                       <input type="checkbox" checked={columns.includes(c.name)} onChange={() => toggleColumn(c.name)} />
-                      <span>
-                        {c.name}
-                        <code className={styles.colName}>{c.type}</code>
-                      </span>
+                      <span>{c.name}</span>
                     </label>
                   ))}
                 </div>
@@ -252,61 +294,68 @@ export default function SourceEditor(props: Props) {
                 )}
               </div>
 
-              {columns.length > 0 && (
-                <details className={own.advanced}>
-                  <summary>Đặt tên hiển thị cho cột (tên ngắn giúp bảng thoáng hơn)</summary>
-                  <div className={`${styles.fieldGrid} ${own.labelGrid}`}>
-                    {columns.map((c) => (
-                      <label key={c} className={own.labelField}>
-                        <span>{c}</span>
-                        <input
-                          className={styles.input}
-                          value={source.columnLabels[c] ?? ""}
-                          maxLength={BOT_LIMITS.columnLabel}
-                          placeholder={c}
-                          onChange={(e) => onChange({ columnLabels: { ...source.columnLabels, [c]: e.target.value } })}
-                        />
-                      </label>
-                    ))}
-                  </div>
-                </details>
-              )}
-
               <div className={styles.field}>
-                <label className={styles.label} htmlFor={`${uid}-cursor`}>
-                  Cột nhận biết dữ liệu mới
+                <label className={styles.label} htmlFor={`${uid}-period`}>
+                  Khi nào gửi?
                 </label>
                 <select
-                  id={`${uid}-cursor`}
+                  id={`${uid}-period`}
                   className={styles.input}
-                  value={cursorColumn}
-                  onChange={(e) => onChange({ cursorColumn: e.target.value })}
+                  value={periodMin}
+                  onChange={(e) => onChange({ periodMin: Number(e.target.value) })}
                 >
-                  <option value="">-- Chọn cột --</option>
-                  {table.columns
-                    .filter((c) => isCursorType(c.type))
-                    .map((c) => (
-                      <option key={c.name} value={c.name}>
-                        {c.name} ({c.type})
-                      </option>
-                    ))}
+                  <option value={0}>Ngay khi có dữ liệu mới</option>
+                  {periodOptions.map((min) => (
+                    <option key={min} value={min}>
+                      Mỗi {formatPeriod(min)}
+                    </option>
+                  ))}
                 </select>
-                <div className={styles.sub}>
-                  Bot gửi các bản ghi có giá trị cột này lớn hơn lần gửi trước. Thường là ID tự tăng (được chọn sẵn nếu có) hoặc
-                  thời gian tạo.
-                </div>
-                {cursorInfo && isDateType(cursorInfo.type) && (
-                  <div className={own.warn}>
-                    Cột ngày giờ có thể sót bản ghi nếu nhiều dòng được ghi cùng một thời điểm hoặc ghi trễ. Nên dùng ID tự tăng
-                    nếu bảng có.
-                  </div>
-                )}
-                {cursorInfo && !cursorInfo.key && (
-                  <div className={own.warn}>
-                    Cột này chưa có index: nếu bảng lớn, mỗi lượt quét sẽ chậm. Nên tăng chu kỳ quét.
+                {periodMin > 0 && (
+                  <div className={styles.sub} style={{ marginTop: 0 }}>
+                    Gửi gộp dữ liệu mới, canh theo đồng hồ (VD mỗi 30 phút: 8:00, 8:30...). Không có dữ liệu mới thì không gửi.
                   </div>
                 )}
               </div>
+
+              {!cursorIsAuto && cursorField}
+
+              <details className={own.advanced}>
+                <summary>Tùy chọn thêm (tiêu đề, tên cột...)</summary>
+                <div className={styles.field}>
+                  <label className={styles.label} htmlFor={`${uid}-title`}>
+                    Tiêu đề phía trên bảng
+                  </label>
+                  <input
+                    id={`${uid}-title`}
+                    className={styles.input}
+                    value={source.title}
+                    maxLength={BOT_LIMITS.title}
+                    placeholder="VD: Nội dung marking"
+                    onChange={(e) => onChange({ title: e.target.value })}
+                  />
+                </div>
+                {columns.length > 0 && (
+                  <div className={styles.field}>
+                    <span className={styles.label}>Tên hiển thị của cột (bỏ trống = giữ tên gốc)</span>
+                    <div className={styles.fieldGrid}>
+                      {columns.map((c) => (
+                        <label key={c} className={own.labelField}>
+                          <span>{c}</span>
+                          <input
+                            className={styles.input}
+                            value={source.columnLabels[c] ?? ""}
+                            maxLength={BOT_LIMITS.columnLabel}
+                            placeholder={c}
+                            onChange={(e) => onChange({ columnLabels: { ...source.columnLabels, [c]: e.target.value } })}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {cursorIsAuto && cursorField}
+              </details>
             </>
           )}
         </div>

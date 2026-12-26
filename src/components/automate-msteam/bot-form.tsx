@@ -32,7 +32,9 @@ const SWATCH: Record<HeaderColor, string> = {
   attention: "#d13438",
 };
 
-const emptySource = (key: number, dbKey: DbKey | null): SourceDraft => ({
+const STEPS = ["Kênh Teams", "Dữ liệu", "Hiển thị & lưu"];
+
+const emptySource = (key: number, dbKey: DbKey | null, periodMin = 0): SourceDraft => ({
   key,
   title: "",
   dbKey,
@@ -40,19 +42,21 @@ const emptySource = (key: number, dbKey: DbKey | null): SourceDraft => ({
   columns: [],
   columnLabels: {},
   cursorColumn: "",
+  periodMin,
 });
 
 /** Dữ liệu 1 bảng gửi lên API (bỏ khóa tạm của React) */
-function toPayload({ id, title, dbKey, tableName, columns, columnLabels, cursorColumn }: SourceDraft) {
-  return { id, title, dbKey, tableName, columns, columnLabels, cursorColumn };
+function toPayload({ id, title, dbKey, tableName, columns, columnLabels, cursorColumn, periodMin }: SourceDraft) {
+  return { id, title, dbKey, tableName, columns, columnLabels, cursorColumn, periodMin };
 }
 
 export default function BotForm({ bot, onSaved, onCancel }: Props) {
+  const [step, setStep] = useState(0);
   const [name, setName] = useState(bot?.name ?? "");
   const [webhookUrl, setWebhookUrl] = useState("");
   const [sources, setSources] = useState<SourceDraft[]>(() =>
     bot
-      ? bot.sources.map(({ id, title, dbKey, tableName, columns, columnLabels, cursorColumn }, key) => ({
+      ? bot.sources.map(({ id, title, dbKey, tableName, columns, columnLabels, cursorColumn, periodMin }, key) => ({
           key,
           id,
           title,
@@ -61,6 +65,7 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
           columns,
           columnLabels,
           cursorColumn,
+          periodMin,
         }))
       : [emptySource(0, null)]
   );
@@ -69,7 +74,6 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
   const [maxPerCycle, setMaxPerCycle] = useState(bot?.maxPerCycle ?? BOT_LIMITS.maxPerCycle.default);
   const [mergeCards, setMergeCards] = useState(bot?.mergeCards ?? true);
   const [cardStyle, setCardStyle] = useState<CardStyle>(bot?.cardStyle ?? DEFAULT_CARD_STYLE);
-  const [showPreview, setShowPreview] = useState(false);
   const [enabled, setEnabled] = useState(bot?.enabled ?? true);
 
   // Danh sách bảng theo từng database, tải 1 lần rồi dùng chung cho mọi mục
@@ -103,9 +107,9 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
   }
 
   function addSource() {
-    // Chọn sẵn database của bảng cuối vì thường thêm nhiều bảng cùng database
-    const lastDb = sources[sources.length - 1]?.dbKey ?? null;
-    setSources([...sources, emptySource(nextKey.current++, lastDb)]);
+    // Chọn sẵn database và thời điểm gửi của bảng cuối vì các bảng trong 1 bot thường giống nhau
+    const last = sources[sources.length - 1];
+    setSources([...sources, emptySource(nextKey.current++, last?.dbKey ?? null, last?.periodMin)]);
   }
 
   const updateStyle = (patch: Partial<CardStyle>) => setCardStyle((prev) => ({ ...prev, ...patch }));
@@ -116,12 +120,25 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
     ? JSON.stringify({ action: "preview", name, sources: readySources.map(toPayload), mergeCards, cardStyle })
     : null;
 
-  const missing = [
-    !name.trim() && "tên bot",
-    !webhookUrl.trim() && !bot?.hasWebhook && "URL webhook",
-    ...sources.map((s, i) => missingInSource(s).length > 0 && `thông tin bảng ${i + 1}`),
-  ].filter(Boolean);
+  // Mục còn thiếu của từng bước, cùng thứ tự với STEPS
+  const stepMissing = [
+    [!name.trim() && "tên bot", !webhookUrl.trim() && !bot?.hasWebhook && "URL webhook"].filter(Boolean),
+    sources.flatMap((s, i) => {
+      const items = missingInSource(s);
+      return items.length ? [`${items.join(", ")} (bảng ${i + 1})`] : [];
+    }),
+    [],
+  ];
+  const missing = stepMissing.flat();
   const blocked = !!busy || missing.length > 0;
+  const isLast = step === STEPS.length - 1;
+  // Bot mới: chỉ nhắc phần của bước đang mở. Sửa bot / bước cuối: nhắc hết vì nút lưu đang bị khóa
+  const shownMissing = isLast || bot ? missing : stepMissing[step];
+
+  function goTo(next: number) {
+    setMsg(null);
+    setStep(next);
+  }
 
   async function submit(kind: "save" | "test") {
     setBusy(kind);
@@ -158,50 +175,71 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
     <div className={styles.card}>
       <div className={styles.title}>{bot ? `Sửa bot: ${bot.name}` : "Tạo bot mới"}</div>
 
-      <div className={styles.field}>
-        <label className={styles.label} htmlFor="bot-name">
-          1. Tên bot (hiện làm tiêu đề tin nhắn)
-        </label>
-        <input
-          id="bot-name"
-          className={styles.input}
-          value={name}
-          maxLength={BOT_LIMITS.name}
-          placeholder="VD: Thông báo khắc laser"
-          onChange={(e) => setName(e.target.value)}
-        />
-      </div>
+      <nav className={own.steps} aria-label="Các bước thiết lập bot">
+        {STEPS.map((label, i) => {
+          const done = stepMissing[i].length === 0 && (!!bot || i < step);
+          return (
+            <button
+              key={label}
+              type="button"
+              className={own.step}
+              aria-current={i === step ? "step" : undefined}
+              onClick={() => goTo(i)}
+            >
+              <span className={`${own.stepNo} ${done ? own.stepDone : ""}`}>{done ? "✓" : i + 1}</span>
+              {label}
+            </button>
+          );
+        })}
+      </nav>
 
-      <div className={styles.field}>
-        <label className={styles.label} htmlFor="bot-webhook">
-          2. URL Webhook (Power Automate / Teams)
-        </label>
-        {bot?.hasWebhook && (
-          <div className={styles.current}>
-            Đang lưu: <code>{bot.webhookMasked}</code>
+      {step === 0 && (
+        <>
+          <div className={styles.field}>
+            <label className={styles.label} htmlFor="bot-name">
+              Tên bot (hiện làm tiêu đề tin nhắn)
+            </label>
+            <input
+              id="bot-name"
+              className={styles.input}
+              value={name}
+              maxLength={BOT_LIMITS.name}
+              placeholder="VD: Thông báo khắc laser"
+              onChange={(e) => setName(e.target.value)}
+            />
           </div>
-        )}
-        <input
-          id="bot-webhook"
-          className={styles.input}
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          value={webhookUrl}
-          placeholder={bot?.hasWebhook ? "Bỏ trống = giữ URL hiện tại. Dán URL mới để thay." : "https://..."}
-          onChange={(e) => setWebhookUrl(e.target.value)}
-        />
-      </div>
 
-      <div className={styles.field}>
-        <span className={styles.label}>
-          3. Các bảng cần theo dõi ({sources.length}/{BOT_LIMITS.sources})
-        </span>
+          <div className={styles.field}>
+            <label className={styles.label} htmlFor="bot-webhook">
+              URL Webhook của kênh Teams (Power Automate)
+            </label>
+            <input
+              id="bot-webhook"
+              className={styles.input}
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              value={webhookUrl}
+              placeholder={bot?.hasWebhook ? "Bỏ trống = giữ URL hiện tại" : "https://..."}
+              onChange={(e) => setWebhookUrl(e.target.value)}
+            />
+            {bot?.hasWebhook && (
+              <div className={styles.current}>
+                Đang lưu: <code>{bot.webhookMasked}</code>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* Chỉ ẩn chứ không gỡ, để giữ trạng thái mở / thu gọn và ô lọc của từng bảng */}
+      <div hidden={step !== 1}>
         {sources.map((s, i) => (
           <SourceEditor
             key={s.key}
             index={i}
             source={s}
+            defaultOpen={s.id === undefined || sources.length === 1}
             schema={s.dbKey ? schemas[s.dbKey] : undefined}
             usedTables={sources.filter((o) => o.key !== s.key && o.dbKey === s.dbKey).map((o) => o.tableName)}
             canRemove={sources.length > 1}
@@ -210,201 +248,219 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
             onReloadSchema={() => s.dbKey && loadSchema(s.dbKey)}
           />
         ))}
-        <button
-          type="button"
-          className={own.addSource}
-          disabled={sources.length >= BOT_LIMITS.sources}
-          onClick={addSource}
-        >
-          ＋ Thêm bảng
-        </button>
+        {sources.length < BOT_LIMITS.sources && (
+          <button type="button" className={own.addSource} style={{ marginTop: 12 }} onClick={addSource}>
+            ＋ Thêm bảng khác
+          </button>
+        )}
+
+        {sources.length > 1 && (
+          <div className={styles.field} role="radiogroup" aria-label="Cách gửi khi có nhiều bảng">
+            <span className={styles.label}>Khi nhiều bảng cùng có dữ liệu mới</span>
+            <div className={styles.checks}>
+              <label>
+                <input type="radio" name="merge-cards" checked={mergeCards} onChange={() => setMergeCards(true)} />
+                Gộp vào 1 tin nhắn
+              </label>
+              <label>
+                <input type="radio" name="merge-cards" checked={!mergeCards} onChange={() => setMergeCards(false)} />
+                Mỗi bảng 1 tin nhắn
+              </label>
+            </div>
+          </div>
+        )}
       </div>
 
-      {sources.length > 1 && (
-        <div className={styles.field} role="radiogroup" aria-label="Cách gửi khi có nhiều bảng">
-          <span className={styles.label}>4. Cách gửi khi có nhiều bảng</span>
-          <div className={styles.checks}>
-            <label>
-              <input type="radio" name="merge-cards" checked={mergeCards} onChange={() => setMergeCards(true)} />
-              Gộp: các bảng nằm chung 1 card
-            </label>
-            <label>
-              <input type="radio" name="merge-cards" checked={!mergeCards} onChange={() => setMergeCards(false)} />
-              Tách: mỗi bảng 1 card
-            </label>
-          </div>
-          {mergeCards && (
-            <div className={styles.sub}>
-              Card gồm các bảng có dữ liệu mới trong cùng một lượt quét. Muốn ít card hơn, hãy tăng chu kỳ quét ở phần Tùy chọn
-              thêm (VD: 300 giây = tối đa khoảng 1 card mỗi 5 phút).
+      {step === 2 && (
+        <>
+          <div className={styles.field}>
+            <span className={styles.label}>Kiểu hiển thị</span>
+            <div className={styles.chips} style={{ marginTop: 0 }}>
+              {CARD_LAYOUTS.map((l) => (
+                <button
+                  key={l.key}
+                  type="button"
+                  className={`${styles.chip} ${cardStyle.layout === l.key ? styles.chipOn : ""}`}
+                  aria-pressed={cardStyle.layout === l.key}
+                  onClick={() => updateStyle({ layout: l.key })}
+                >
+                  {l.label}
+                </button>
+              ))}
             </div>
-          )}
-        </div>
+            <div className={styles.sub} style={{ marginTop: 0 }}>
+              {CARD_LAYOUTS.find((l) => l.key === cardStyle.layout)?.hint}
+            </div>
+            {cardStyle.layout === "scroll" && (
+              <details className={own.advanced} style={{ marginTop: 0 }}>
+                <summary>Xem cách chỉnh flow</summary>
+                <div className={styles.sub}>
+                  Trong Power Automate, thay bước đăng card của flow bằng <b>Post message in a chat or channel</b>, ô Message
+                  nhập biểu thức <code>{"triggerBody()?['html']"}</code>. Chưa chỉnh flow thì Teams vẫn nhận card tự động. Flow
+                  đã chỉnh luôn đăng bảng kéo ngang, dù chọn kiểu nào ở trên.
+                </div>
+              </details>
+            )}
+          </div>
+
+          <div className={styles.field}>
+            <span className={styles.label}>Màu tiêu đề</span>
+            <div className={styles.chips} style={{ marginTop: 0 }}>
+              {HEADER_COLORS.map((c) => (
+                <button
+                  key={c.key}
+                  type="button"
+                  className={`${styles.chip} ${cardStyle.headerColor === c.key ? styles.chipOn : ""}`}
+                  aria-pressed={cardStyle.headerColor === c.key}
+                  onClick={() => updateStyle({ headerColor: c.key })}
+                >
+                  <span className={own.swatch} style={{ background: SWATCH[c.key] }} aria-hidden />
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <details className={own.advanced}>
+            <summary>Tùy chọn thêm (không bắt buộc)</summary>
+            <div className={styles.row}>
+              <div className={styles.field}>
+                <label className={styles.label} htmlFor="card-subtitle">
+                  Dòng phụ dưới tên bot
+                </label>
+                <input
+                  id="card-subtitle"
+                  className={styles.input}
+                  value={cardStyle.subtitle}
+                  maxLength={BOT_LIMITS.cardText}
+                  placeholder="VD: Chuyền Laser 1"
+                  onChange={(e) => updateStyle({ subtitle: e.target.value })}
+                />
+              </div>
+              <div className={styles.field}>
+                <label className={styles.label} htmlFor="card-footer">
+                  Ghi chú cuối tin nhắn
+                </label>
+                <input
+                  id="card-footer"
+                  className={styles.input}
+                  value={cardStyle.footer}
+                  maxLength={BOT_LIMITS.cardText}
+                  placeholder="VD: Có lỗi vui lòng báo bộ phận PE"
+                  onChange={(e) => updateStyle({ footer: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className={styles.checks} style={{ marginTop: 14 }}>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={cardStyle.showCount}
+                  onChange={(e) => updateStyle({ showCount: e.target.checked })}
+                />
+                Hiện số bảng, số dòng
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={cardStyle.showTime}
+                  onChange={(e) => updateStyle({ showTime: e.target.checked })}
+                />
+                Hiện giờ gửi
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={cardStyle.gridLines}
+                  onChange={(e) => updateStyle({ gridLines: e.target.checked })}
+                />
+                Kẻ ô trong bảng
+              </label>
+            </div>
+            {/* 2 giới hạn này chỉ áp dụng cho bảng gửi ngay */}
+            {sources.some((s) => s.periodMin === 0) && (
+              <div className={styles.row}>
+                <div className={styles.field}>
+                  <label className={styles.label} htmlFor="bot-interval">
+                    Kiểm tra dữ liệu mới mỗi (giây)
+                  </label>
+                  <input
+                    id="bot-interval"
+                    className={styles.input}
+                    type="number"
+                    min={BOT_LIMITS.intervalSec.min}
+                    max={BOT_LIMITS.intervalSec.max}
+                    value={intervalSec}
+                    onChange={(e) => setIntervalSec(Number(e.target.value))}
+                  />
+                </div>
+                <div className={styles.field}>
+                  <label className={styles.label} htmlFor="bot-max">
+                    Số dòng tối đa mỗi lần kiểm tra
+                  </label>
+                  <input
+                    id="bot-max"
+                    className={styles.input}
+                    type="number"
+                    min={BOT_LIMITS.maxPerCycle.min}
+                    max={BOT_LIMITS.maxPerCycle.max}
+                    value={maxPerCycle}
+                    onChange={(e) => setMaxPerCycle(Number(e.target.value))}
+                  />
+                </div>
+              </div>
+            )}
+          </details>
+
+          <div className={styles.field}>
+            <span className={styles.label}>Xem trước</span>
+            <CardPreview request={previewRequest} scroll={cardStyle.layout === "scroll"} />
+          </div>
+
+          <label className={styles.switchRow}>
+            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+            <span>Bật bot ngay sau khi lưu</span>
+          </label>
+        </>
       )}
 
-      <div className={styles.field}>
-        <span className={styles.label}>{sources.length > 1 ? 5 : 4}. Thiết kế card</span>
-        <div className={own.source} style={{ marginTop: 0 }}>
-          <span className={styles.label}>Kiểu hiển thị dữ liệu</span>
-          <div className={styles.chips} style={{ marginBottom: 14 }}>
-            {CARD_LAYOUTS.map((l) => (
-              <button
-                key={l.key}
-                type="button"
-                className={`${styles.chip} ${cardStyle.layout === l.key ? styles.chipOn : ""}`}
-                aria-pressed={cardStyle.layout === l.key}
-                onClick={() => updateStyle({ layout: l.key })}
-              >
-                {l.label}
-              </button>
-            ))}
-          </div>
-          {cardStyle.layout === "scroll" && (
-            <div className={styles.sub} style={{ marginBottom: 14 }}>
-              Trong Power Automate, thay bước đăng card của flow bằng <b>Post message in a chat or channel</b>, ô Message nhập
-              biểu thức <code>{"triggerBody()?['html']"}</code>. Chưa chỉnh flow thì Teams vẫn nhận card tự động. Flow đã chỉnh
-              luôn đăng bảng kéo ngang, dù chọn kiểu nào ở trên.
-            </div>
-          )}
-
-          <span className={styles.label}>Màu đầu card và hàng tiêu đề</span>
-          <div className={styles.chips}>
-            {HEADER_COLORS.map((c) => (
-              <button
-                key={c.key}
-                type="button"
-                className={`${styles.chip} ${cardStyle.headerColor === c.key ? styles.chipOn : ""}`}
-                aria-pressed={cardStyle.headerColor === c.key}
-                onClick={() => updateStyle({ headerColor: c.key })}
-              >
-                <span className={own.swatch} style={{ background: SWATCH[c.key] }} aria-hidden />
-                {c.label}
-              </button>
-            ))}
-          </div>
-
-          <div className={styles.row}>
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor="card-subtitle">
-                Dòng phụ dưới tên bot (bỏ trống = không hiện)
-              </label>
-              <input
-                id="card-subtitle"
-                className={styles.input}
-                value={cardStyle.subtitle}
-                maxLength={BOT_LIMITS.cardText}
-                placeholder="VD: Chuyền Laser 1"
-                onChange={(e) => updateStyle({ subtitle: e.target.value })}
-              />
-            </div>
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor="card-footer">
-                Ghi chú cuối card (bỏ trống = không hiện)
-              </label>
-              <input
-                id="card-footer"
-                className={styles.input}
-                value={cardStyle.footer}
-                maxLength={BOT_LIMITS.cardText}
-                placeholder="VD: Có lỗi vui lòng báo bộ phận PE"
-                onChange={(e) => updateStyle({ footer: e.target.value })}
-              />
-            </div>
-          </div>
-
-          <div className={styles.checks} style={{ marginTop: 14 }}>
-            <label>
-              <input
-                type="checkbox"
-                checked={cardStyle.showCount}
-                onChange={(e) => updateStyle({ showCount: e.target.checked })}
-              />
-              Hiện số bảng, số dòng
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={cardStyle.showTime}
-                onChange={(e) => updateStyle({ showTime: e.target.checked })}
-              />
-              Hiện giờ gửi
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={cardStyle.gridLines}
-                onChange={(e) => updateStyle({ gridLines: e.target.checked })}
-              />
-              Kẻ ô trong bảng
-            </label>
-          </div>
-
-          <div style={{ marginTop: 14 }}>
-            <button
-              type="button"
-              className={own.addSource}
-              aria-expanded={showPreview}
-              onClick={() => setShowPreview(!showPreview)}
-            >
-              {showPreview ? "Ẩn xem trước" : "Xem trước card"}
-            </button>
-            {showPreview && <CardPreview request={previewRequest} scroll={cardStyle.layout === "scroll"} />}
-          </div>
+      {msg && (
+        <div className={msg.ok ? styles.okMsg : styles.error} role="status">
+          {msg.text}
         </div>
-      </div>
+      )}
+      {shownMissing.length > 0 && <div className={styles.sub}>Còn thiếu: {shownMissing.join(", ")}.</div>}
 
-      <details className={own.advanced}>
-        <summary>Tùy chọn thêm (có sẵn mặc định)</summary>
-        <div className={styles.row}>
-          <div className={styles.field}>
-            <label className={styles.label} htmlFor="bot-interval">
-              Chu kỳ quét (giây)
-            </label>
-            <input
-              id="bot-interval"
-              className={styles.input}
-              type="number"
-              min={BOT_LIMITS.intervalSec.min}
-              max={BOT_LIMITS.intervalSec.max}
-              value={intervalSec}
-              onChange={(e) => setIntervalSec(Number(e.target.value))}
-            />
-          </div>
-          <div className={styles.field}>
-            <label className={styles.label} htmlFor="bot-max">
-              Số dòng tối đa / lượt quét (mỗi bảng)
-            </label>
-            <input
-              id="bot-max"
-              className={styles.input}
-              type="number"
-              min={BOT_LIMITS.maxPerCycle.min}
-              max={BOT_LIMITS.maxPerCycle.max}
-              value={maxPerCycle}
-              onChange={(e) => setMaxPerCycle(Number(e.target.value))}
-            />
-          </div>
-        </div>
-      </details>
-
-      <label className={styles.switchRow}>
-        <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-        <span>Bật bot ngay sau khi lưu</span>
-      </label>
-
-      {msg && <div className={msg.ok ? styles.okMsg : styles.error}>{msg.text}</div>}
-      {missing.length > 0 && <div className={styles.sub}>Còn thiếu: {missing.join(", ")}.</div>}
-
-      <div className={styles.actions}>
-        <button type="button" className={styles.button} disabled={blocked} onClick={() => submit("save")}>
-          {busy === "save" ? "Đang lưu..." : bot ? "Lưu thay đổi" : "Tạo bot"}
-        </button>
-        <button type="button" className={styles.buttonAlt} disabled={blocked} onClick={() => submit("test")}>
-          {busy === "test" ? "Đang gửi..." : `Gửi thử bản ghi mới nhất (${mergeCards ? 1 : sources.length} card)`}
-        </button>
-        <button type="button" className={styles.buttonAlt} disabled={!!busy} onClick={onCancel}>
+      <div className={own.footer}>
+        <button type="button" className={own.ghost} disabled={!!busy} onClick={onCancel}>
           Hủy
         </button>
+        <span className={own.footerSpace} />
+        {step > 0 && (
+          <button type="button" className={own.ghost} disabled={!!busy} onClick={() => goTo(step - 1)}>
+            Quay lại
+          </button>
+        )}
+        {isLast ? (
+          <button type="button" className={styles.buttonAlt} disabled={blocked} onClick={() => submit("test")}>
+            {busy === "test" ? "Đang gửi..." : "Gửi thử lên Teams"}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={bot ? styles.buttonAlt : styles.button}
+            disabled={!!busy || stepMissing[step].length > 0}
+            onClick={() => goTo(step + 1)}
+          >
+            Tiếp tục
+          </button>
+        )}
+        {/* Sửa bot thì lưu được ở bất kỳ bước nào */}
+        {(isLast || bot) && (
+          <button type="button" className={styles.button} disabled={blocked} onClick={() => submit("save")}>
+            {busy === "save" ? "Đang lưu..." : bot ? "Lưu thay đổi" : "Tạo bot"}
+          </button>
+        )}
       </div>
     </div>
   );

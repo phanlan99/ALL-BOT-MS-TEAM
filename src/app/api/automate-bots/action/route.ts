@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
  * POST /api/automate-bots/action
  *  - { action: "preview", ...form }     : trả về nội dung card để xem trước, không gửi lên Teams
  *  - { action: "test", id?, ...form }  : gửi thử bản ghi mới nhất của từng bảng theo form đang nhập (kể cả chưa lưu)
- *  - { action: "run-now", id }         : quét ngay 1 lượt
+ *  - { action: "run-now", id }         : quét ngay 1 lượt, kể cả bảng gửi theo chu kỳ chưa đến giờ
  *  - { action: "reset-cursor", id }    : bỏ qua dữ liệu đang chờ
  */
 export async function POST(req: Request) {
@@ -46,7 +46,7 @@ export async function POST(req: Request) {
     if (id == null) throw new Error("Thiếu id bot.");
 
     if (body.action === "run-now") {
-      const result = await runBot(id);
+      const result = await runBot(id, true);
       if (result.failed) throw new Error(result.message);
       return NextResponse.json({
         message: result.message ?? (result.sent ? `Đã gửi ${result.sent} dòng dữ liệu.` : "Không có dữ liệu mới."),

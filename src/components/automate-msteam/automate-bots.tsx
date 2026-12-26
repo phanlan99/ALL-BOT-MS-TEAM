@@ -1,14 +1,25 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import type { PublicBot } from "@/lib/automate-bots/shared";
+import { formatPeriod, nextPeriodAt, type PublicBot } from "@/lib/automate-bots/shared";
 import { getDbName } from "@/lib/databases";
 import styles from "../cau-hinh/teams-bot-config.module.css";
 import own from "./automate-bots.module.css";
 import BotForm from "./bot-form";
 
 const REFRESH_MS = 5000;
-const fmt = (iso?: string) => (iso ? new Date(iso).toLocaleString("vi-VN") : "-");
+
+/** Hôm nay chỉ hiện giờ, ngày khác hiện thêm ngày */
+function fmt(time?: string | number) {
+  if (time == null) return "-";
+  const date = new Date(time);
+  const clock = date.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+  return date.toDateString() === new Date().toDateString()
+    ? clock
+    : `${clock} ${date.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit" })}`;
+}
+
+const periodText = (periodMin: number) => (periodMin > 0 ? `Mỗi ${formatPeriod(periodMin)}` : "Gửi ngay");
 
 export default function AutomateBots() {
   const [bots, setBots] = useState<PublicBot[] | null>(null);
@@ -76,6 +87,11 @@ export default function AutomateBots() {
     }
   }
 
+  function edit(target: PublicBot | "new") {
+    setMsg(null);
+    setEditing(target);
+  }
+
   if (editing) {
     return (
       <div className={styles.wrap}>
@@ -92,26 +108,40 @@ export default function AutomateBots() {
     );
   }
 
+  const createButton = (
+    <button type="button" className={styles.button} onClick={() => edit("new")}>
+      ＋ Tạo bot mới
+    </button>
+  );
+
   return (
     <div className={styles.wrap}>
-      <div>
-        <button
-          type="button"
-          className={styles.button}
-          onClick={() => {
-            setMsg(null);
-            setEditing("new");
-          }}
-        >
-          ＋ Tạo bot mới
-        </button>
-        {msg && <div className={msg.ok ? styles.okMsg : styles.error}>{msg.text}</div>}
-        {loadError && <div className={styles.error}>{loadError}</div>}
-      </div>
+      {!!bots?.length && (
+        <div className={own.listHead}>
+          <span>
+            {bots.length} bot · {bots.filter((b) => b.enabled).length} đang bật
+          </span>
+          {createButton}
+        </div>
+      )}
+
+      {msg && (
+        <div className={`${msg.ok ? styles.okMsg : styles.error} ${own.notice}`} role="status">
+          <span>{msg.text}</span>
+          <button type="button" aria-label="Đóng thông báo" onClick={() => setMsg(null)}>
+            ✕
+          </button>
+        </div>
+      )}
+      {loadError && <div className={styles.error}>{loadError}</div>}
 
       {!bots && !loadError && <div className={styles.sub}>Đang tải danh sách bot...</div>}
       {bots?.length === 0 && (
-        <div className={styles.card}>Chưa có bot nào. Bấm &quot;Tạo bot mới&quot; để bắt đầu gửi dữ liệu lên MS Teams.</div>
+        <div className={`${styles.card} ${own.empty}`}>
+          <div className={styles.title}>Chưa có bot nào</div>
+          <p>Bot tự động gửi dữ liệu mới trong database lên kênh MS Teams.</p>
+          {createButton}
+        </div>
       )}
 
       {bots?.map((bot) => (
@@ -120,10 +150,7 @@ export default function AutomateBots() {
           bot={bot}
           busy={busy}
           onToggle={() => toggle(bot)}
-          onEdit={() => {
-            setMsg(null);
-            setEditing(bot);
-          }}
+          onEdit={() => edit(bot)}
           onRun={() => action(bot, "run-now")}
           onSkip={() => skipPending(bot)}
           onDelete={() => remove(bot)}
@@ -144,119 +171,138 @@ type BotCardProps = {
 };
 
 function BotCard({ bot, busy, onToggle, onEdit, onRun, onSkip, onDelete }: BotCardProps) {
+  const [open, setOpen] = useState(false);
   const { status } = bot;
-  const hasError = !!status.lastError || bot.sources.some((s) => status.sourceErrors[s.id]);
-  const state = !bot.enabled ? "idle" : hasError ? "fail" : "ok";
+
+  // Lỗi luôn hiện ra ngoài, không cần mở chi tiết
+  const errors = bot.enabled
+    ? [
+        status.lastError,
+        ...bot.sources.map((s) => status.sourceErrors[s.id] && `${s.title || s.tableName}: ${status.sourceErrors[s.id]}`),
+      ].filter(Boolean)
+    : [];
+  const state = !bot.enabled ? "idle" : errors.length ? "fail" : "ok";
+  const periods = [...new Set(bot.sources.map((s) => periodText(s.periodMin)))].join(", ");
 
   return (
-    <div className={styles.card}>
-      <div className={styles.header}>
-        <div>
-          <div className={styles.title}>{bot.name}</div>
-          <div className={styles.sub}>Webhook: {bot.webhookMasked}</div>
-          {bot.sources.length > 1 && (
-            <div className={styles.sub}>
-              Cách gửi: {bot.mergeCards ? `Gộp ${bot.sources.length} bảng vào 1 card` : "Tách mỗi bảng 1 card"}
-            </div>
-          )}
+    <div className={`${styles.card} ${own.bot}`}>
+      <div className={own.botRow}>
+        <div className={own.botInfo}>
+          <div className={own.botName}>
+            {bot.name}
+            <span className={`${styles.status} ${styles[state]} ${own.badge}`}>
+              {state === "ok" && "Đang chạy"}
+              {state === "fail" && "Có lỗi"}
+              {state === "idle" && "Đang tắt"}
+            </span>
+          </div>
+          <div className={styles.sub}>
+            {bot.sources.length} bảng · {periods}
+            {status.lastSuccessAt && ` · Gửi gần nhất ${fmt(status.lastSuccessAt)}`}
+          </div>
         </div>
-        <span className={`${styles.status} ${styles[state]}`}>
-          {state === "ok" && "● Đang hoạt động"}
-          {state === "fail" && "● Có lỗi"}
-          {state === "idle" && "● Đang tắt"}
-        </span>
+
+        <div className={own.botActions}>
+          <button type="button" className={own.ghost} aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? "Thu gọn" : "Chi tiết"}
+          </button>
+          <button type="button" className={styles.buttonAlt} disabled={busy} onClick={onEdit}>
+            Sửa
+          </button>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={bot.enabled}
+            aria-label={`Bật bot ${bot.name}`}
+            title={bot.enabled ? "Bấm để tắt bot" : "Bấm để bật bot"}
+            className={own.switch}
+            disabled={busy}
+            onClick={onToggle}
+          />
+        </div>
       </div>
 
-      {bot.enabled && status.lastError && <div className={styles.error}>{status.lastError}</div>}
-
-      {bot.sources.map((s) => (
-        <div key={s.id} className={own.source}>
-          <b>
-            {getDbName(s.dbKey)} · {s.tableName}
-          </b>
-          {s.title && <div className={styles.sub}>Tiêu đề: {s.title}</div>}
-          <div className={styles.sub}>
-            {s.columns.length} cột: {s.columns.join(", ")}
-          </div>
-          {bot.enabled && (
-            <div className={styles.sub}>
-              Đã gửi đến {s.cursorColumn} = {s.lastCursor ?? "-"}
-            </div>
-          )}
-          {bot.enabled && status.sourceErrors[s.id] && <div className={styles.error}>{status.sourceErrors[s.id]}</div>}
+      {errors.map((e, i) => (
+        <div key={i} className={styles.error}>
+          {e}
         </div>
       ))}
 
-      <div className={styles.grid}>
-        <Stat label={`Lần quét gần nhất (mỗi ${bot.intervalSec} giây)`} value={fmt(status.lastRunAt)} />
-        <Stat label="Lần gửi thành công" value={fmt(status.lastSuccessAt)} />
-        <Stat label="Số dòng đã gửi / Lần lỗi (từ lúc khởi động)" value={`${status.sentCount} / ${status.failCount}`} />
-      </div>
+      {open && (
+        <div className={own.details}>
+          {bot.sources.map((s) => (
+            <div key={s.id} className={own.source}>
+              <b>{s.title || s.tableName}</b>
+              <div className={styles.sub}>
+                {getDbName(s.dbKey)} · {s.tableName} · <span title={s.columns.join(", ")}>{s.columns.length} cột</span>
+              </div>
+              <div className={styles.sub}>
+                {periodText(s.periodMin)}
+                {bot.enabled &&
+                  s.periodMin > 0 &&
+                  s.lastPeriodAt != null &&
+                  ` · Lần kế tiếp ${fmt(nextPeriodAt(s.periodMin, s.lastPeriodAt))}`}
+                {bot.enabled && ` · Đã gửi đến ${s.cursorColumn} = ${s.lastCursor ?? "-"}`}
+              </div>
+            </div>
+          ))}
 
-      <div className={styles.actions}>
-        <button type="button" className={bot.enabled ? styles.buttonAlt : styles.button} disabled={busy} onClick={onToggle}>
-          {bot.enabled ? "Tắt bot" : "Bật bot"}
-        </button>
-        <button type="button" className={styles.buttonAlt} disabled={busy} onClick={onEdit}>
-          Sửa
-        </button>
-        {bot.enabled && (
-          <>
-            <button type="button" className={styles.buttonAlt} disabled={busy} onClick={onRun}>
-              Quét ngay
-            </button>
-            <button type="button" className={styles.buttonAlt} disabled={busy} onClick={onSkip}>
-              Bỏ qua dữ liệu chờ
-            </button>
-          </>
-        )}
-        <button type="button" className={own.danger} disabled={busy} onClick={onDelete}>
-          Xóa
-        </button>
-      </div>
-
-      {status.logs.length > 0 && (
-        <details className={own.advanced}>
-          <summary>Nhật ký gửi gần đây ({status.logs.length})</summary>
-          <div className={styles.tableWrap}>
-            <table className={styles.table}>
-              <thead>
-                <tr>
-                  <th>Thời gian</th>
-                  <th>Bảng</th>
-                  <th>Mốc</th>
-                  <th>Kết quả</th>
-                </tr>
-              </thead>
-              <tbody>
-                {status.logs.map((log, i) => (
-                  <tr key={i}>
-                    <td>{fmt(log.at)}</td>
-                    <td>{log.source}</td>
-                    <td>
-                      {log.cursor ?? "-"}
-                      {log.rows > 1 && ` (${log.rows} dòng)`}
-                      {log.test && <span className={styles.tag}>THỬ</span>}
-                    </td>
-                    <td className={log.ok ? styles.cellOk : styles.cellFail} title={log.error}>
-                      {log.ok ? `Flow đã nhận (${log.ms} ms)` : `Lỗi: ${log.error ?? ""}`}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className={styles.sub}>
+            Quét gần nhất {fmt(status.lastRunAt)} · Đã gửi {status.sentCount} dòng, lỗi {status.failCount} lần từ lúc khởi động
           </div>
-        </details>
-      )}
-    </div>
-  );
-}
+          <div className={styles.sub}>Webhook: {bot.webhookMasked}</div>
 
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className={styles.stat}>
-      <div className={styles.statLabel}>{label}</div>
-      <div className={styles.statValue}>{value}</div>
+          {status.logs.length > 0 && (
+            <details className={own.advanced}>
+              <summary>Nhật ký gửi ({status.logs.length})</summary>
+              <div className={styles.tableWrap}>
+                <table className={styles.table}>
+                  <thead>
+                    <tr>
+                      <th>Thời gian</th>
+                      <th>Bảng</th>
+                      <th>Mốc</th>
+                      <th>Kết quả</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {status.logs.map((log, i) => (
+                      <tr key={i}>
+                        <td>{new Date(log.at).toLocaleString("vi-VN")}</td>
+                        <td>{log.source}</td>
+                        <td>
+                          {log.cursor ?? "-"}
+                          {log.rows > 1 && ` (${log.rows} dòng)`}
+                          {log.test && <span className={styles.tag}>THỬ</span>}
+                        </td>
+                        <td className={log.ok ? styles.cellOk : styles.cellFail} title={log.error}>
+                          {log.ok ? `Flow đã nhận (${log.ms} ms)` : `Lỗi: ${log.error ?? ""}`}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          )}
+
+          <div className={styles.actions}>
+            {bot.enabled && (
+              <>
+                <button type="button" className={own.ghost} disabled={busy} onClick={onRun}>
+                  Quét ngay
+                </button>
+                <button type="button" className={own.ghost} disabled={busy} onClick={onSkip}>
+                  Bỏ qua dữ liệu chờ
+                </button>
+              </>
+            )}
+            <button type="button" className={own.danger} disabled={busy} onClick={onDelete}>
+              Xóa bot
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -27,6 +27,27 @@ export function isDateType(columnType: string) {
   return /^(datetime|timestamp)\b/i.test(columnType);
 }
 
+/* ---------- Gửi theo chu kỳ ---------- */
+
+/** Các chu kỳ cho chọn trên giao diện (phút) */
+export const PERIOD_OPTIONS = [5, 10, 15, 20, 30, 45, 60, 90, 120, 240, 480, 720, 1440];
+export const MAX_PERIOD_MIN = 1440;
+
+export const formatPeriod = (min: number) => (min % 60 === 0 ? `${min / 60} giờ` : `${min} phút`);
+
+const MINUTE_MS = 60_000;
+/** Giờ Việt Nam (UTC+7), để chu kỳ tính từ 0 giờ theo giờ địa phương */
+const TIMEZONE_MS = 7 * 60 * MINUTE_MS;
+
+/**
+ * Giờ gửi kế tiếp sau thời điểm `after`, canh theo đồng hồ (30 phút → :00 và :30).
+ * Nhờ vậy các bảng cùng chu kỳ luôn đến giờ cùng lúc và gộp được vào 1 tin.
+ */
+export function nextPeriodAt(periodMin: number, after: number): number {
+  const period = periodMin * MINUTE_MS;
+  return (Math.floor((after + TIMEZONE_MS) / period) + 1) * period - TIMEZONE_MS;
+}
+
 /* ---------- Thiết kế card ---------- */
 
 /** Màu phần đầu card = "style" có sẵn của Adaptive Card (Teams không cho đặt mã màu tùy ý) */
@@ -41,10 +62,10 @@ export const HEADER_COLORS = [
 export type HeaderColor = (typeof HEADER_COLORS)[number]["key"];
 
 export const CARD_LAYOUTS = [
-  { key: "scroll", label: "Bảng kéo ngang (cần chỉnh flow 1 lần)" },
-  { key: "auto", label: "Card tự động (máy tính: bảng, điện thoại: danh sách)" },
-  { key: "table", label: "Card luôn là bảng" },
-  { key: "list", label: "Card luôn là danh sách" },
+  { key: "scroll", label: "Bảng kéo ngang", hint: "Hợp với bảng nhiều cột. Cần chỉnh flow Power Automate 1 lần." },
+  { key: "auto", label: "Tự động", hint: "Máy tính hiện dạng bảng, điện thoại hiện dạng danh sách." },
+  { key: "table", label: "Bảng", hint: "Luôn hiện dạng bảng trên mọi thiết bị." },
+  { key: "list", label: "Danh sách", hint: "Luôn hiện dạng danh sách trên mọi thiết bị." },
 ] as const;
 
 export type CardLayout = (typeof CARD_LAYOUTS)[number]["key"];
@@ -112,12 +133,16 @@ export type BotSource = {
   tableName: string;
   columns: string[];
   cursorColumn: string;
+  /** 0 = gửi ngay khi có dữ liệu mới; > 0 = gom dữ liệu mới, gửi mỗi N phút */
+  periodMin: number;
 };
 
 export type SavedSource = BotSource & {
   id: number;
   /** Giá trị cột mốc của bản ghi cuối cùng đã gửi (null = bot đang tắt) */
   lastCursor: string | null;
+  /** Lần gần nhất hoàn tất 1 chu kỳ (ms); chỉ dùng khi periodMin > 0 */
+  lastPeriodAt: number | null;
 };
 
 export type AutomateBot = {
@@ -126,7 +151,7 @@ export type AutomateBot = {
   enabled: boolean;
   webhookUrl: string;
   intervalSec: number;
-  /** Số dòng tối đa mỗi lượt quét, tính riêng cho từng bảng */
+  /** Số dòng tối đa mỗi lượt quét của từng bảng gửi ngay (bảng gửi theo chu kỳ thì gửi hết) */
   maxPerCycle: number;
   /** true = gộp dữ liệu mới của các bảng vào 1 card; false = mỗi bảng 1 card */
   mergeCards: boolean;
