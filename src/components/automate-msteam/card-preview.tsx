@@ -105,7 +105,7 @@ function Element({ element, phone }: { element: CardElement; phone: boolean }) {
   if (element.type === "FactSet") return <Facts block={element} />;
   if (element.type === "Container") {
     return (
-      <div className={`${own.header} ${own[element.style] ?? ""}`}>
+      <div className={`${own.header} ${own[element.style] ?? ""} ${element.spacing ? own.spaceLarge : ""}`}>
         {element.items.map((item, i) => (
           <Text key={i} block={item} />
         ))}

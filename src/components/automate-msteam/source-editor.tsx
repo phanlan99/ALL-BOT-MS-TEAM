@@ -8,6 +8,7 @@ import {
   isDateType,
   isValidPeriod,
   type RowFilters,
+  type TableColor,
 } from "@/lib/automate-bots/shared";
 import { getDbName } from "@/lib/databases";
 import type { DbKey, DbTable } from "@/lib/db";
@@ -24,6 +25,8 @@ export type SourceDraft = RowFilters & {
   /** id đã lưu; undefined = bảng mới thêm */
   id?: number;
   title: string;
+  /** Chọn ở bước Hiển thị & lưu */
+  headerColor: TableColor;
   dbKey: DbKey | null;
   tableName: string;
   columns: string[];

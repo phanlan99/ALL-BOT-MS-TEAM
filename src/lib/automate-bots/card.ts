@@ -1,5 +1,5 @@
 import { buildHtml } from "./html";
-import { valueMapper, type BotSource, type CardStyle } from "./shared";
+import { valueMapper, type BotSource, type CardStyle, type TableColor } from "./shared";
 import type { SourceRow } from "./source";
 
 /**
@@ -47,7 +47,14 @@ export type FactSet = {
   separator?: boolean;
 };
 
-export type CardHeader = { type: "Container"; style: string; bleed: boolean; items: TextBlock[] };
+/** Dải màu có chữ: đầu card, hoặc tiêu đề của bảng có màu riêng */
+export type CardHeader = {
+  type: "Container";
+  style: string;
+  bleed: boolean;
+  items: TextBlock[];
+  spacing?: "Large";
+};
 
 /** Khung chỉ hiện ở bề ngang phù hợp: narrow = điện thoại cầm dọc, standard trở lên = máy tính */
 export type ResponsiveGroup = {
@@ -61,7 +68,7 @@ export type CardElement = CardHeader | ResponsiveGroup | TextBlock | CardTable |
 
 /** Dữ liệu của 1 bảng nằm trên card */
 export type CardSection = {
-  source: Pick<BotSource, "title" | "dbKey" | "tableName" | "columns" | "columnLabels" | "valueMaps">;
+  source: Pick<BotSource, "title" | "headerColor" | "dbKey" | "tableName" | "columns" | "columnLabels" | "valueMaps">;
   rows: SourceRow[];
 };
 
@@ -120,9 +127,9 @@ function columnWidths(headers: string[], data: string[][]) {
 }
 
 /** Bảng: hàng đầu là tên cột (hoặc tên hiển thị đã đặt), mỗi bản ghi 1 hàng */
-function buildTable(headers: string[], data: string[][], style: CardStyle): CardTable {
-  // Hàng tiêu đề cùng màu với đầu card; đầu card màu xám thì dùng xanh dương cho nổi
-  const headerStyle = style.headerColor === "emphasis" ? "accent" : style.headerColor;
+function buildTable(headers: string[], data: string[][], style: CardStyle, color: TableColor): CardTable {
+  // Không chọn màu riêng: cùng màu với đầu card; đầu card màu xám thì dùng xanh dương cho nổi
+  const headerStyle = color || (style.headerColor === "emphasis" ? "accent" : style.headerColor);
   return {
     type: "Table",
     firstRowAsHeaders: true,
@@ -157,7 +164,7 @@ function buildContent(section: CardSection, style: CardStyle): CardElement[] {
   const { headers, data } = toCells(section);
   if (style.layout === "list") return buildList(headers, data);
 
-  const table = buildTable(headers, data, style);
+  const table = buildTable(headers, data, style, section.source.headerColor);
   // Bảng ít cột vừa màn hình điện thoại thì dùng chung cho mọi thiết bị
   const fitsPhone = columnSizes(headers, data).reduce((sum, s) => sum + s.min, 0) <= PHONE_WIDTH_CHARS;
   if (style.layout === "table" || fitsPhone) return [table];
@@ -178,7 +185,11 @@ function buildSection(section: CardSection, style: CardStyle): CardElement[] {
     i > 0 && element.type === "FactSet" ? element : { ...element, spacing }
   ) as CardElement[];
   if (!title) return content;
-  return [{ type: "TextBlock", text: title, weight: "Bolder", spacing: "Large", wrap: true }, ...content];
+  const text: TextBlock = { type: "TextBlock", text: title, weight: "Bolder", wrap: true };
+  // Tiêu đề nằm trên dải màu riêng, để dạng danh sách (không có hàng tiêu đề) vẫn phân biệt được
+  const color = section.source.headerColor;
+  if (color) return [{ type: "Container", style: color, bleed: true, spacing: "Large", items: [text] }, ...content];
+  return [{ ...text, spacing: "Large" }, ...content];
 }
 
 /** Chữ ở phần đầu tin: tên bot, dòng phụ, số lượng và giờ gửi */
@@ -227,9 +238,8 @@ function buildCard(design: CardDesign, sections: CardSection[], isTest: boolean)
     html: buildHtml({
       name: header.name,
       lines: [header.subtitle, header.info].filter(Boolean),
-      sections: sections.map((s) => ({ title: s.source.title.trim(), ...toCells(s) })),
+      sections: sections.map((s) => ({ title: s.source.title.trim(), headerColor: s.source.headerColor || cardStyle.headerColor, ...toCells(s) })),
       footer: cardStyle.footer,
-      headerColor: cardStyle.headerColor,
       gridLines: cardStyle.gridLines,
     }),
     attachments: [

@@ -127,6 +127,7 @@ async function countSection(r: Report, s: ReportSection, from: string, to: strin
   return {
     source: {
       title: s.title,
+      headerColor: s.headerColor,
       dbKey: r.dbKey,
       tableName: r.tableName,
       columns: [...s.columns, COUNT],

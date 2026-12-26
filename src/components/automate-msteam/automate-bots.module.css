@@ -124,6 +124,23 @@
   cursor: default;
 }
 
+/* ---------- Màu riêng từng bảng ---------- */
+.colorRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px 12px;
+  background: #1f2329;
+  border: 1px solid #353a43;
+  border-radius: 8px;
+  font-size: 13.5px;
+}
+.colorRow > span {
+  flex: 1 1 180px;
+  overflow-wrap: anywhere;
+}
+
 /* ---------- Báo cáo ---------- */
 .reportSection {
   margin-top: 16px;

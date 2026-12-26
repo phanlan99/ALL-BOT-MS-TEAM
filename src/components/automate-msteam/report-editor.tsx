@@ -78,7 +78,7 @@ export default function ReportEditor({ index, report, defaultOpen, schema, onCha
       tableName,
       timeColumn: next?.columns.find((c) => isTimeType(c.type))?.name ?? "",
       // Giữ tiêu đề, bỏ các cột của bảng cũ
-      sections: sections.map((s) => ({ ...emptySection(), title: s.title })),
+      sections: sections.map((s) => ({ ...emptySection(), title: s.title, headerColor: s.headerColor })),
       ...emptyFilters(),
     });
   }

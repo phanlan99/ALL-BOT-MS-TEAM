@@ -20,9 +20,8 @@ export type HtmlMessage = {
   name: string;
   /** Các dòng dưới tên bot */
   lines: string[];
-  sections: { title: string; headers: string[]; data: string[][] }[];
+  sections: { title: string; headerColor: HeaderColor; headers: string[]; data: string[][] }[];
   footer: string;
-  headerColor: HeaderColor;
   gridLines: boolean;
 };
 
@@ -42,20 +41,21 @@ function cellText(text: string) {
   return text.length <= NO_WRAP_CHARS ? html.replace(/ /g, "&nbsp;") : html;
 }
 
-function buildTable(headers: string[], data: string[][], message: HtmlMessage) {
+function buildTable({ headers, data, headerColor }: HtmlMessage["sections"][number], gridLines: boolean) {
   // Đặt cả màu nền lẫn màu chữ để Teams giao diện tối vẫn đọc được
-  const headerStyle = `background-color:${HEADER_BACKGROUND[message.headerColor]};color:#242424`;
+  const headerStyle = `background-color:${HEADER_BACKGROUND[headerColor]};color:#242424`;
   const head = headers.map((h) => `<th style="${headerStyle}">${cellText(h)}</th>`).join("");
   const body = data.map((row) => `<tr>${row.map((v) => `<td>${cellText(v)}</td>`).join("")}</tr>`).join("");
-  return `<table border="${message.gridLines ? 1 : 0}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  return `<table border="${gridLines ? 1 : 0}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
 }
 
 export function buildHtml(message: HtmlMessage): string {
   const parts = [`<strong>${escapeHtml(message.name)}</strong>`];
   for (const line of message.lines) parts.push(`<br>${escapeHtml(line)}`);
-  for (const { title, headers, data } of message.sections) {
+  for (const section of message.sections) {
+    const { title, data } = section;
     parts.push(title ? `<br><br><strong>${escapeHtml(title)}</strong>` : "<br>");
-    parts.push(data.length > 0 ? buildTable(headers, data, message) : "<br>Bảng chưa có dữ liệu.");
+    parts.push(data.length > 0 ? buildTable(section, message.gridLines) : "<br>Bảng chưa có dữ liệu.");
   }
   if (message.footer) parts.push(`<br><em>${escapeHtml(message.footer)}</em>`);
   return `<div>${parts.join("")}</div>`;

@@ -5,9 +5,8 @@ import {
   BOT_LIMITS,
   CARD_LAYOUTS,
   DEFAULT_CARD_STYLE,
-  HEADER_COLORS,
   type CardStyle,
-  type HeaderColor,
+  type TableColor,
   type PublicBot,
 } from "@/lib/automate-bots/shared";
 import { REPORT_LIMITS } from "@/lib/automate-bots/report-types";
@@ -15,6 +14,7 @@ import type { DbKey, DbTable } from "@/lib/db";
 import styles from "../cau-hinh/teams-bot-config.module.css";
 import own from "./automate-bots.module.css";
 import CardPreview from "./card-preview";
+import ColorPicker from "./color-picker";
 import { emptyFilters } from "./filter-fields";
 import ReportEditor, { emptyReport, missingInReport, type ReportDraft } from "./report-editor";
 import SourceEditor, { missingInSource, type SourceDraft } from "./source-editor";
@@ -27,20 +27,12 @@ type Props = {
   onCancel: () => void;
 };
 
-/** Màu mẫu trên nút chọn, gần với màu Teams hiển thị */
-const SWATCH: Record<HeaderColor, string> = {
-  emphasis: "#d1d1d1",
-  accent: "#5b9bd5",
-  good: "#6bb700",
-  warning: "#f8d22a",
-  attention: "#d13438",
-};
-
 const STEPS = ["Kênh Teams", "Dữ liệu", "Báo cáo", "Hiển thị & lưu"];
 
 const emptySource = (key: number, dbKey: DbKey | null, periodMin = 0): SourceDraft => ({
   key,
   title: "",
+  headerColor: "",
   dbKey,
   tableName: "",
   columns: [],
@@ -120,6 +112,29 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
   }
 
   const updateStyle = (patch: Partial<CardStyle>) => setCardStyle((prev) => ({ ...prev, ...patch }));
+
+  // Các bảng sẽ hiện trên Teams, gồm cả bảng thống kê của báo cáo, để chọn màu riêng
+  const colorTables = [
+    ...sources
+      .filter((s) => s.tableName)
+      .map((s) => ({
+        key: `s${s.key}`,
+        name: s.title.trim() || s.tableName,
+        hasTitle: !!s.title.trim(),
+        color: s.headerColor,
+        setColor: (headerColor: TableColor) => updateSource(s.key, { headerColor }),
+      })),
+    ...reports.flatMap((r, i) =>
+      r.sections.map((section, k) => ({
+        key: `${r.id}/${k}`,
+        name: `${r.title.trim() || `Báo cáo ${i + 1}`} › ${section.title.trim() || `Bảng thống kê ${k + 1}`}`,
+        hasTitle: !!section.title.trim(),
+        color: section.headerColor,
+        setColor: (headerColor: TableColor) =>
+          updateReport(r.id, { sections: r.sections.map((o, n) => (n === k ? { ...o, headerColor } : o)) }),
+      }))
+    ),
+  ];
 
   // Chỉ xem trước các bảng đã nhập đủ
   const readySources = sources.filter((s) => missingInSource(s).length === 0);
@@ -356,22 +371,30 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
           </div>
 
           <div className={styles.field}>
-            <span className={styles.label}>Màu tiêu đề</span>
-            <div className={styles.chips} style={{ marginTop: 0 }}>
-              {HEADER_COLORS.map((c) => (
-                <button
-                  key={c.key}
-                  type="button"
-                  className={`${styles.chip} ${cardStyle.headerColor === c.key ? styles.chipOn : ""}`}
-                  aria-pressed={cardStyle.headerColor === c.key}
-                  onClick={() => updateStyle({ headerColor: c.key })}
-                >
-                  <span className={own.swatch} style={{ background: SWATCH[c.key] }} aria-hidden />
-                  {c.label}
-                </button>
-              ))}
-            </div>
+            <span className={styles.label}>Màu chung (đầu tin nhắn và các bảng)</span>
+            <ColorPicker
+              label="Màu chung"
+              value={cardStyle.headerColor}
+              onChange={(headerColor) => updateStyle({ headerColor })}
+            />
           </div>
+
+          {colorTables.length > 0 && (
+            <div className={styles.field}>
+              <span className={styles.label}>Màu riêng từng bảng</span>
+              {colorTables.map((t) => (
+                <div key={t.key} className={own.colorRow}>
+                  <span>{t.name}</span>
+                  <ColorPicker<TableColor> label={`Màu của ${t.name}`} inherit value={t.color} onChange={t.setColor} />
+                </div>
+              ))}
+              {cardStyle.layout === "list" && colorTables.some((t) => t.color && !t.hasTitle) && (
+                <div className={own.warn}>
+                  Kiểu Danh sách chỉ hiện màu ở tiêu đề bảng. Hãy đặt tiêu đề cho bảng có màu riêng để thấy màu.
+                </div>
+              )}
+            </div>
+          )}
 
           <details className={own.advanced}>
             <summary>Tùy chọn thêm (không bắt buộc)</summary>

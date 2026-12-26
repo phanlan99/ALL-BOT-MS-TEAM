@@ -6,7 +6,7 @@ import { BOT_LIMITS } from "@/lib/automate-bots/shared";
 import styles from "../cau-hinh/teams-bot-config.module.css";
 import own from "./automate-bots.module.css";
 
-export const emptySection = (): ReportSection => ({ title: "", columns: [], columnLabels: {}, cases: [] });
+export const emptySection = (): ReportSection => ({ title: "", headerColor: "", columns: [], columnLabels: {}, cases: [] });
 
 type Props = {
   index: number;

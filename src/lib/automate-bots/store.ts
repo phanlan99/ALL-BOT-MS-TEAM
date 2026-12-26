@@ -9,6 +9,7 @@ import {
   toCardStyle,
   toColumnLabels,
   toRowRules,
+  toTableColor,
   toValueMaps,
   type AutomateBot,
   type BotInput,
@@ -26,7 +27,7 @@ import { getLatestCursor, validateSource } from "./source";
 const BOTS = "dnc_automate_bots";
 const SOURCES = "dnc_automate_bot_sources";
 // Đổi số phiên bản trong tên khi createTables() thay đổi, để dev hot-reload chạy lại bước cập nhật bảng
-const g = globalThis as unknown as { _automateBotsSchemaV9?: Promise<void> };
+const g = globalThis as unknown as { _automateBotsSchemaV10?: Promise<void> };
 
 async function inTransaction<T>(work: (conn: PoolConnection) => Promise<T>): Promise<T> {
   const conn = await getPool().getConnection();
@@ -98,6 +99,7 @@ async function createTables() {
   await addColumnIfMissing(SOURCES, "value_maps", "MEDIUMTEXT NULL");
   await addColumnIfMissing(BOTS, "reports", "MEDIUMTEXT NULL");
   await addColumnIfMissing(BOTS, "report_runs", "TEXT NULL");
+  await addColumnIfMissing(SOURCES, "header_color", "VARCHAR(20) NOT NULL DEFAULT ''");
 
   // Chuyển bot phiên bản cũ sang bảng mới, giữ nguyên mốc đang chạy.
   // Xóa last_cursor cũ để tiến trình còn chạy mã cũ (nếu có) ngừng gửi, tránh gửi trùng.
@@ -125,8 +127,8 @@ async function createTables() {
 
 /** Chỉ chạy 1 lần / process; lỗi thì lần gọi sau thử lại */
 function ensureTables(): Promise<void> {
-  return (g._automateBotsSchemaV9 ??= createTables().catch((e) => {
-    g._automateBotsSchemaV9 = undefined;
+  return (g._automateBotsSchemaV10 ??= createTables().catch((e) => {
+    g._automateBotsSchemaV10 = undefined;
     throw e;
   }));
 }
@@ -157,6 +159,7 @@ function toSource(r: RowDataPacket): SavedSource {
   return {
     id: Number(r.id),
     title: String(r.title ?? ""),
+    headerColor: toTableColor(r.header_color),
     dbKey,
     tableName: String(r.table_name),
     columns,
@@ -337,6 +340,7 @@ export async function saveBot(id: number | null, input: BotInput): Promise<numbe
         bot_id: botId,
         sort_order: order,
         title: p.title,
+        header_color: p.headerColor,
         db_key: p.dbKey,
         table_name: p.tableName,
         columns_json: JSON.stringify(p.columns),

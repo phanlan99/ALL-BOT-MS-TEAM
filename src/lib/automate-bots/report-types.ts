@@ -1,5 +1,5 @@
 import type { DbKey } from "../db-pool";
-import { toColumnLabels, toRowRules, toValueMaps, type RowFilters } from "./shared";
+import { toColumnLabels, toRowRules, toTableColor, toValueMaps, type RowFilters, type TableColor } from "./shared";
 
 /** Báo cáo ngày / tuần / tháng: kiểu dữ liệu và cách tính lịch, dùng chung cho server và giao diện. */
 
@@ -30,6 +30,7 @@ export const WEEKDAYS = ["Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", 
 export type ReportSection = {
   /** Tiêu đề phía trên bảng; rỗng = không hiện */
   title: string;
+  headerColor: TableColor;
   columns: string[];
   columnLabels: Record<string, string>;
   /**
@@ -77,6 +78,7 @@ export function toReports(value: unknown): Report[] {
       const columns = [...new Set(list(s.columns).map(String))];
       return {
         title: text(s.title),
+        headerColor: toTableColor(s.headerColor),
         columns,
         columnLabels: toColumnLabels(s.columnLabels, columns),
         cases: list(s.cases)

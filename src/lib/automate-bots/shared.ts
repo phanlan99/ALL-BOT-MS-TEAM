@@ -79,6 +79,10 @@ export const HEADER_COLORS = [
 
 export type HeaderColor = (typeof HEADER_COLORS)[number]["key"];
 
+/** Màu riêng của 1 bảng; rỗng = theo màu chung của card */
+export type TableColor = HeaderColor | "";
+export const toTableColor = (value: unknown): TableColor => HEADER_COLORS.find((c) => c.key === value)?.key ?? "";
+
 export const CARD_LAYOUTS = [
   { key: "scroll", label: "Bảng kéo ngang", hint: "Hợp với bảng nhiều cột. Cần chỉnh flow Power Automate 1 lần." },
   { key: "auto", label: "Tự động", hint: "Máy tính hiện dạng bảng, điện thoại hiện dạng danh sách." },
@@ -195,6 +199,7 @@ export type BotSource = RowFilters & {
   columnLabels: Record<string, string>;
   /** Tiêu đề hiện phía trên bảng trong card; rỗng = không hiện */
   title: string;
+  headerColor: TableColor;
   dbKey: DbKey;
   tableName: string;
   columns: string[];

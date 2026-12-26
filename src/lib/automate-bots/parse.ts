@@ -1,6 +1,6 @@
 import { isDbKey } from "../db-pool";
 import { toReports } from "./report-types";
-import { BOT_LIMITS, MAX_PERIOD_MIN, toCardStyle, toColumnLabels, toRowRules, toValueMaps, type BotInput, type SourceInput } from "./shared";
+import { BOT_LIMITS, MAX_PERIOD_MIN, toCardStyle, toColumnLabels, toRowRules, toTableColor, toValueMaps, type BotInput, type SourceInput } from "./shared";
 
 const str = (v: unknown) => (typeof v === "string" ? v : undefined);
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
@@ -19,6 +19,7 @@ function parseSource(value: unknown): SourceInput {
   return {
     id: parseBotId(v.id) ?? undefined,
     title: (str(v.title) ?? "").trim().slice(0, BOT_LIMITS.title),
+    headerColor: toTableColor(v.headerColor),
     dbKey,
     tableName: str(v.tableName) ?? "",
     columns,
