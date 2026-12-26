@@ -244,6 +244,11 @@ function BotCard({ bot, busy, onToggle, onEdit, onRun, onSkip, onDelete }: BotCa
                   ` · Lần kế tiếp ${fmt(nextPeriodAt(s.periodMin, s.lastPeriodAt))}`}
                 {bot.enabled && ` · Đã xử lý đến ${s.cursorColumn} = ${s.lastCursor ?? "-"}`}
               </div>
+              {s.onlyRules.map((r) => (
+                <div key={r.column} className={styles.sub}>
+                  Chỉ gửi khi {r.column} là: {r.values.join(", ")}
+                </div>
+              ))}
               {s.skipRules.map((r) => (
                 <div key={r.column} className={styles.sub}>
                   Bỏ qua khi {r.column} là: {r.values.join(", ")}

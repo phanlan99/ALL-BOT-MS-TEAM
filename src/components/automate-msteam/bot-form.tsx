@@ -43,6 +43,7 @@ const emptySource = (key: number, dbKey: DbKey | null, periodMin = 0): SourceDra
   columnLabels: {},
   cursorColumn: "",
   periodMin,
+  onlyRules: [],
   skipRules: [],
 });
 
@@ -57,7 +58,7 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
   const [webhookUrl, setWebhookUrl] = useState("");
   const [sources, setSources] = useState<SourceDraft[]>(() =>
     bot
-      ? bot.sources.map(({ id, title, dbKey, tableName, columns, columnLabels, cursorColumn, periodMin, skipRules }, key) => ({
+      ? bot.sources.map(({ id, title, dbKey, tableName, columns, columnLabels, cursorColumn, periodMin, onlyRules, skipRules }, key) => ({
           key,
           id,
           title,
@@ -67,6 +68,7 @@ export default function BotForm({ bot, onSaved, onCancel }: Props) {
           columnLabels,
           cursorColumn,
           periodMin,
+          onlyRules,
           skipRules,
         }))
       : [emptySource(0, null)]

@@ -16,12 +16,12 @@ export const BOT_LIMITS = {
   columnLabel: 50,
   /** Dòng phụ và ghi chú cuối card */
   cardText: 200,
-  /** Số điều kiện bỏ qua của 1 bảng */
-  skipRules: 10,
-  /** Số giá trị của 1 điều kiện bỏ qua */
-  skipValues: 200,
-  /** Độ dài 1 giá trị bỏ qua */
-  skipValue: 100,
+  /** Số điều kiện mỗi loại (chỉ gửi khi / bỏ qua) của 1 bảng */
+  rules: 10,
+  /** Số giá trị của 1 điều kiện */
+  ruleValues: 200,
+  /** Độ dài 1 giá trị */
+  ruleValue: 100,
 };
 
 /** Cột làm mốc phải là số nguyên hoặc ngày giờ (giá trị tăng dần theo dữ liệu mới) */
@@ -129,11 +129,11 @@ export function toColumnLabels(value: unknown, columns: string[]): Record<string
   );
 }
 
-/** Điều kiện bỏ qua: dòng có cột `column` bằng một trong `values` thì không gửi */
-export type SkipRule = { column: string; values: string[] };
+/** Điều kiện lọc dòng: khớp khi cột `column` bằng một trong `values` */
+export type RowRule = { column: string; values: string[] };
 
 /** Đọc điều kiện từ JSON (API hoặc DB): gộp điều kiện trùng cột, bỏ giá trị rỗng / trùng và điều kiện chưa nhập đủ */
-export function toSkipRules(value: unknown): SkipRule[] {
+export function toRowRules(value: unknown): RowRule[] {
   const byColumn = new Map<string, Set<string>>();
   for (const item of Array.isArray(value) ? value : []) {
     const { column, values } = (item ?? {}) as Record<string, unknown>;
@@ -157,8 +157,10 @@ export type BotSource = {
   cursorColumn: string;
   /** 0 = gửi ngay khi có dữ liệu mới; > 0 = gom dữ liệu mới, gửi mỗi N phút */
   periodMin: number;
-  /** Dòng khớp bất kỳ điều kiện nào thì không gửi */
-  skipRules: SkipRule[];
+  /** Chỉ gửi dòng khớp tất cả điều kiện; rỗng = gửi mọi dòng */
+  onlyRules: RowRule[];
+  /** Dòng khớp bất kỳ điều kiện nào thì không gửi (ưu tiên hơn onlyRules) */
+  skipRules: RowRule[];
 };
 
 export type SavedSource = BotSource & {

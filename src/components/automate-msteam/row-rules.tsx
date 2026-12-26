@@ -1,25 +1,31 @@
 "use client";
 
 import { useState } from "react";
-import { BOT_LIMITS, type SkipRule } from "@/lib/automate-bots/shared";
+import { BOT_LIMITS, type RowRule } from "@/lib/automate-bots/shared";
 import styles from "../cau-hinh/teams-bot-config.module.css";
 import own from "./automate-bots.module.css";
 
 type Props = {
+  label: string;
+  addText: string;
+  /** Gợi ý trong ô giá trị đang trống */
+  example: string;
+  /** Giải thích cách áp dụng, hiện khi đã có điều kiện */
+  hint: string;
   /** Mọi cột của bảng, kể cả cột không gửi */
   columns: string[];
-  rules: SkipRule[];
-  onChange: (rules: SkipRule[]) => void;
+  rules: RowRule[];
+  onChange: (rules: RowRule[]) => void;
 };
 
-/** Các điều kiện bỏ qua của 1 bảng: dòng khớp bất kỳ điều kiện nào thì không gửi lên Teams */
-export default function SkipRules({ columns, rules, onChange }: Props) {
-  const update = (index: number, patch: Partial<SkipRule>) =>
+/** Danh sách điều kiện "cột = một trong các giá trị" của 1 bảng, dùng cho cả Chỉ gửi khi và Bỏ qua */
+export default function RowRules({ label, addText, example, hint, columns, rules, onChange }: Props) {
+  const update = (index: number, patch: Partial<RowRule>) =>
     onChange(rules.map((r, i) => (i === index ? { ...r, ...patch } : r)));
 
   return (
     <div className={styles.field}>
-      <span className={styles.label}>Bỏ qua, không gửi (không bắt buộc)</span>
+      <span className={styles.label}>{label}</span>
       {rules.map((rule, i) => {
         // Mỗi cột chỉ cần 1 điều kiện vì 1 điều kiện nhập được nhiều giá trị
         const options = columns.filter((c) => c === rule.column || !rules.some((r) => r.column === c));
@@ -28,7 +34,7 @@ export default function SkipRules({ columns, rules, onChange }: Props) {
             <span>Nếu cột</span>
             <select
               className={styles.input}
-              aria-label={`Cột của điều kiện ${i + 1}`}
+              aria-label={`${label}: cột của điều kiện ${i + 1}`}
               value={rule.column}
               onChange={(e) => update(i, { column: e.target.value })}
             >
@@ -44,14 +50,15 @@ export default function SkipRules({ columns, rules, onChange }: Props) {
             </select>
             <span>là</span>
             <ValueInput
-              label={`Giá trị bỏ qua của điều kiện ${i + 1}`}
+              label={`${label}: giá trị của điều kiện ${i + 1}`}
+              example={example}
               values={rule.values}
               onChange={(values) => update(i, { values })}
             />
             <button
               type="button"
               className={styles.linkBtn}
-              aria-label={`Xóa điều kiện ${i + 1}`}
+              aria-label={`${label}: xóa điều kiện ${i + 1}`}
               onClick={() => onChange(rules.filter((_, k) => k !== i))}
             >
               Xóa
@@ -61,26 +68,25 @@ export default function SkipRules({ columns, rules, onChange }: Props) {
       })}
       {rules.length > 0 && (
         <div className={styles.sub} style={{ marginTop: 0 }}>
-          Nhập giá trị rồi bấm Enter. Nhập được nhiều giá trị, cách nhau bằng dấu phẩy hoặc dán cả cột từ Excel. Dòng trùng
-          một trong các giá trị sẽ không được gửi.
+          {hint} Nhập giá trị rồi bấm Enter; nhiều giá trị thì cách nhau bằng dấu phẩy hoặc dán cả cột từ Excel.
         </div>
       )}
-      {rules.length < BOT_LIMITS.skipRules && (
+      {rules.length < BOT_LIMITS.rules && (
         <button
           type="button"
           className={own.addSource}
           onClick={() => onChange([...rules, { column: "", values: [] }])}
         >
-          ＋ Thêm điều kiện bỏ qua
+          {addText}
         </button>
       )}
     </div>
   );
 }
 
-type ValueInputProps = { label: string; values: string[]; onChange: (values: string[]) => void };
+type ValueInputProps = { label: string; example: string; values: string[]; onChange: (values: string[]) => void };
 
-function ValueInput({ label, values, onChange }: ValueInputProps) {
+function ValueInput({ label, example, values, onChange }: ValueInputProps) {
   const [text, setText] = useState("");
 
   function add(input: string) {
@@ -105,8 +111,8 @@ function ValueInput({ label, values, onChange }: ValueInputProps) {
       <input
         value={text}
         aria-label={label}
-        maxLength={BOT_LIMITS.skipValue}
-        placeholder={values.length ? "Thêm giá trị..." : "VD: 23006"}
+        maxLength={BOT_LIMITS.ruleValue}
+        placeholder={values.length ? "Thêm giá trị..." : example}
         onChange={(e) => (/[,;]/.test(e.target.value) ? add(e.target.value) : setText(e.target.value))}
         onKeyDown={(e) => {
           if (e.key !== "Enter" || e.nativeEvent.isComposing) return;

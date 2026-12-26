@@ -124,7 +124,7 @@
   cursor: default;
 }
 
-/* ---------- Điều kiện bỏ qua ---------- */
+/* ---------- Điều kiện gửi / bỏ qua ---------- */
 .rule {
   display: flex;
   align-items: center;

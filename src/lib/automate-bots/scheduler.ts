@@ -19,7 +19,7 @@ import { getBot, listBots, markPeriodDone, moveCursor } from "./store";
  * Mỗi TICK_MS kiểm tra bot nào đến giờ thì quét: đọc bản ghi có cột mốc > last_cursor ở từng bảng,
  * gửi gộp 1 card hoặc tách mỗi bảng 1 card (bot.mergeCards), gửi xong mới dời mốc.
  * Bảng có periodMin > 0 thì chỉ đọc khi đến giờ và gửi hết dữ liệu mới gom được.
- * Dòng khớp điều kiện bỏ qua (skipRules) không được gửi nhưng mốc vẫn dời qua, để không bao giờ gửi lại.
+ * Dòng bị loại bởi điều kiện (onlyRules, skipRules) không được gửi nhưng mốc vẫn dời qua, để không bao giờ gửi lại.
  * Gửi lỗi thì lượt sau gửi lại.
  * Trạng thái giữ trong globalThis để không chạy trùng khi dev hot-reload.
  */
@@ -119,7 +119,7 @@ type Pending = {
   stop: number;
   saved: string;
   more: boolean;
-  /** Mốc của dòng mới nhất, kể cả dòng bị bỏ qua; chỉ có khi bảng có điều kiện bỏ qua */
+  /** Mốc của dòng mới nhất, kể cả dòng bị bỏ qua; chỉ có khi bảng có điều kiện lọc */
   upTo?: string;
 };
 
@@ -141,7 +141,7 @@ async function loadPending(bot: AutomateBot, source: SavedSource, rt: BotRuntime
 
   // Chốt mốc cuối trước khi đọc, để dòng ghi thêm trong lúc quét không bị dời mốc qua nhầm
   let upTo: string | undefined;
-  if (source.skipRules.length > 0) {
+  if (source.onlyRules.length > 0 || source.skipRules.length > 0) {
     const newest = await fetchNewestCursor(source, source.lastCursor);
     if (newest == null) return null;
     upTo = newest;
