@@ -15,6 +15,7 @@ import type { DbKey, DbTable } from "@/lib/db";
 import styles from "../cau-hinh/teams-bot-config.module.css";
 import own from "./automate-bots.module.css";
 import CardPreview from "./card-preview";
+import { emptyFilters } from "./filter-fields";
 import ReportEditor, { emptyReport, missingInReport, type ReportDraft } from "./report-editor";
 import SourceEditor, { missingInSource, type SourceDraft } from "./source-editor";
 import type { SchemaState } from "./table-picker";
@@ -46,9 +47,7 @@ const emptySource = (key: number, dbKey: DbKey | null, periodMin = 0): SourceDra
   columnLabels: {},
   cursorColumn: "",
   periodMin,
-  onlyRules: [],
-  skipRules: [],
-  valueMaps: [],
+  ...emptyFilters(),
 });
 
 /** Dữ liệu 1 bảng gửi lên API (bỏ khóa tạm của React) */

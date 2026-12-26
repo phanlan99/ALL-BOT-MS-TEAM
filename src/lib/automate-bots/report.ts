@@ -2,7 +2,7 @@ import type { RowDataPacket } from "mysql2/promise";
 import { DATABASES } from "../databases";
 import { getPool } from "../db-pool";
 import { buildFittingCard, type CardDesign, type CardSection } from "./card";
-import { BOT_LIMITS } from "./shared";
+import { BOT_LIMITS, valueMapper } from "./shared";
 import {
   isSendTime,
   isTimeType,
@@ -13,7 +13,7 @@ import {
   type ReportKind,
   type ReportSection,
 } from "./report-types";
-import { loadColumnTypes, quoteId } from "./source";
+import { filterColumns, loadColumnTypes, quoteId, rowFilter, validateFilters } from "./source";
 
 /** Tính số liệu và dựng tin báo cáo. Chỉ SELECT, không ghi vào bảng nguồn. */
 
@@ -43,10 +43,11 @@ export async function validateReport(r: Report) {
     if (s.title.length > BOT_LIMITS.title) fail(`tiêu đề tối đa ${BOT_LIMITS.title} ký tự.`);
     if (s.cases.flat().some((v) => v.length > REPORT_LIMITS.value)) fail(`giá trị dài tối đa ${REPORT_LIMITS.value} ký tự.`);
   });
+  validateFilters(r);
 
   const types = await loadColumnTypes(r.dbKey, r.tableName);
   if (types.size === 0) throw new Error(`Không tìm thấy bảng "${r.tableName}".`);
-  const missing = [...new Set([r.timeColumn, ...r.sections.flatMap((s) => s.columns)])].filter((c) => !types.has(c));
+  const missing = [...new Set([r.timeColumn, ...r.sections.flatMap((s) => s.columns), ...filterColumns(r)])].filter((c) => !types.has(c));
   if (missing.length) throw new Error(`Bảng "${r.tableName}" không có cột: ${missing.join(", ")}.`);
   if (!isTimeType(types.get(r.timeColumn)!)) throw new Error("Cột thời gian phải là kiểu ngày hoặc ngày giờ.");
 }
@@ -56,7 +57,7 @@ type CountRow = { values: (string | null)[]; count: number };
 const textOf = (column: string) => `TRIM(CAST(${quoteId(column)} AS CHAR))`;
 
 /** Đếm theo các trường hợp người dùng nhập. total = số dòng khớp ít nhất 1 trường hợp (không đếm trùng) */
-async function countCases(r: Report, s: ReportSection, where: string, range: string[]) {
+async function countCases(r: Report, s: ReportSection, where: string, whereParams: unknown[]) {
   const conditions = s.cases.map((values) => {
     const used = s.columns.map((c, i) => ({ c, v: values[i] })).filter(({ v }) => v);
     return { sql: `(${used.map(({ c }) => `${textOf(c)} = ?`).join(" AND ")})`, params: used.map(({ v }) => v) };
@@ -67,29 +68,51 @@ async function countCases(r: Report, s: ReportSection, where: string, range: str
 
   const [[found]] = await getPool(r.dbKey).query<RowDataPacket[]>(
     `SELECT ${selects.join(", ")} FROM ${quoteId(r.tableName)} WHERE ${where}`,
-    [...params, ...params, ...range]
+    [...params, ...params, ...whereParams]
   );
+  const mapped = valueMapper(r.valueMaps);
   const rows: CountRow[] = s.cases.map((values, i) => ({
-    values: values.map((v) => v || "Tất cả"),
+    values: values.map((v, k) => (v ? mapped(s.columns[k], v) : "Tất cả")),
     count: Number(found[`n${i}`]),
   }));
   return { rows, total: Number(found.total) };
 }
 
+/** Đổi nội dung theo valueMaps; các giá trị đổi thành cùng một tên thì cộng dồn vào 1 dòng */
+function mergeMapped(r: Report, s: ReportSection, rows: CountRow[]): CountRow[] {
+  const mapped = valueMapper(r.valueMaps);
+  const merged = new Map<string, CountRow>();
+  for (const row of rows) {
+    const values = row.values.map((v, i) => (v == null ? v : mapped(s.columns[i], v)));
+    const key = JSON.stringify(values);
+    const same = merged.get(key);
+    if (same) same.count += row.count;
+    else merged.set(key, { values, count: row.count });
+  }
+  return [...merged.values()].sort((a, b) => b.count - a.count);
+}
+
 /** Tự liệt kê mọi giá trị đang có, nhiều nhất xếp trước */
-async function countAll(r: Report, s: ReportSection, where: string, range: string[]) {
+async function countAll(r: Report, s: ReportSection, where: string, whereParams: unknown[]) {
   const from = `FROM ${quoteId(r.tableName)} WHERE ${where}`;
   const aliases = s.columns.map((_, i) => `__report_c${i}`);
-  const [[sum]] = await getPool(r.dbKey).query<RowDataPacket[]>(`SELECT COUNT(*) AS total ${from}`, range);
+  const [[sum]] = await getPool(r.dbKey).query<RowDataPacket[]>(
+    `SELECT COUNT(*) AS total ${from}`,
+    whereParams
+  );
   const [found] = await getPool(r.dbKey).query<RowDataPacket[]>(
     `SELECT ${s.columns.map((c, i) => `${textOf(c)} AS ${aliases[i]}`).join(", ")}, COUNT(*) AS ${COUNT} ${from}
       GROUP BY ${aliases.join(", ")} ORDER BY ${[`${COUNT} DESC`, ...aliases].join(", ")} LIMIT ${MAX_AUTO_ROWS}`,
-    range
+    whereParams
   );
-  const rows: CountRow[] = found.map((f) => ({ values: aliases.map((a) => f[a]), count: Number(f[COUNT]) }));
+  const rows = mergeMapped(
+    r,
+    s,
+    found.map((f) => ({ values: aliases.map((a) => f[a]), count: Number(f[COUNT]) }))
+  );
   const total = Number(sum.total);
   const rest = total - rows.reduce((n, row) => n + row.count, 0);
-  if (rows.length === MAX_AUTO_ROWS && rest > 0) {
+  if (found.length === MAX_AUTO_ROWS && rest > 0) {
     rows.push({ values: s.columns.map((_, i) => (i === 0 ? "Các giá trị khác" : null)), count: rest });
   }
   return { rows, total };
@@ -97,8 +120,9 @@ async function countAll(r: Report, s: ReportSection, where: string, range: strin
 
 async function countSection(r: Report, s: ReportSection, from: string, to: string): Promise<CardSection> {
   const time = quoteId(r.timeColumn);
-  const where = `${time} >= ? AND ${time} < ?`;
-  const { rows, total } = await (s.cases.length ? countCases : countAll)(r, s, where, [from, to]);
+  const filter = rowFilter(r);
+  const where = `${time} >= ? AND ${time} < ?${filter.sql}`;
+  const { rows, total } = await (s.cases.length ? countCases : countAll)(r, s, where, [from, to, ...filter.params]);
   const all: CountRow[] = [...rows, { values: s.columns.map((_, i) => (i === 0 ? "Tổng cộng" : null)), count: total }];
   return {
     source: {
@@ -107,7 +131,7 @@ async function countSection(r: Report, s: ReportSection, from: string, to: strin
       tableName: r.tableName,
       columns: [...s.columns, COUNT],
       columnLabels: { ...s.columnLabels, [COUNT]: "Số lượng" },
-      valueMaps: [],
+      valueMaps: [], // đã đổi khi đếm, để không đổi nhầm chữ "Tất cả", "Tổng cộng"
     },
     rows: all.map((row) => ({
       cursor: "",

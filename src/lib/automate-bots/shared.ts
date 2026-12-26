@@ -173,8 +173,24 @@ export function toValueMaps(value: unknown, columns: string[]): ValueMap[] {
 export const valueMapKey = (column: string, value: string) =>
   JSON.stringify([column, value.trim().normalize("NFC").toLowerCase()]);
 
+/** Hàm đổi nội dung 1 ô theo danh sách; không có trong danh sách thì giữ nguyên */
+export function valueMapper(maps: ValueMap[]) {
+  const byKey = new Map(maps.map((m) => [valueMapKey(m.column, m.from), m.to]));
+  return (column: string, text: string) => byKey.get(valueMapKey(column, text)) ?? text;
+}
+
+/** Lọc dòng và đổi nội dung, dùng chung cho bảng dữ liệu và báo cáo */
+export type RowFilters = {
+  /** Chỉ gửi dòng khớp tất cả điều kiện; rỗng = gửi mọi dòng */
+  onlyRules: RowRule[];
+  /** Dòng khớp bất kỳ điều kiện nào thì không gửi (ưu tiên hơn onlyRules) */
+  skipRules: RowRule[];
+  /** Đổi nội dung hiển thị trên Teams; không ảnh hưởng onlyRules, skipRules */
+  valueMaps: ValueMap[];
+};
+
 /** 1 bảng mà bot theo dõi */
-export type BotSource = {
+export type BotSource = RowFilters & {
   /** Tên hiển thị thay cho tên cột trong database; không có = dùng tên cột */
   columnLabels: Record<string, string>;
   /** Tiêu đề hiện phía trên bảng trong card; rỗng = không hiện */
@@ -185,12 +201,6 @@ export type BotSource = {
   cursorColumn: string;
   /** 0 = gửi ngay khi có dữ liệu mới; > 0 = gom dữ liệu mới, gửi mỗi N phút */
   periodMin: number;
-  /** Chỉ gửi dòng khớp tất cả điều kiện; rỗng = gửi mọi dòng */
-  onlyRules: RowRule[];
-  /** Dòng khớp bất kỳ điều kiện nào thì không gửi (ưu tiên hơn onlyRules) */
-  skipRules: RowRule[];
-  /** Đổi nội dung hiển thị trên Teams; không ảnh hưởng onlyRules, skipRules */
-  valueMaps: ValueMap[];
 };
 
 export type SavedSource = BotSource & {

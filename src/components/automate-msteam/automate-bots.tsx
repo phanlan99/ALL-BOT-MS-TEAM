@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { formatPeriod, nextPeriodAt, type PublicBot } from "@/lib/automate-bots/shared";
+import { formatPeriod, nextPeriodAt, type PublicBot, type RowFilters } from "@/lib/automate-bots/shared";
 import { isSendTime, nextDueAt } from "@/lib/automate-bots/report-types";
 import { getDbName } from "@/lib/databases";
 import styles from "../cau-hinh/teams-bot-config.module.css";
@@ -162,6 +162,29 @@ export default function AutomateBots() {
   );
 }
 
+/** Các điều kiện lọc và nội dung đổi đang áp dụng */
+function FilterSummary({ filters }: { filters: RowFilters }) {
+  return (
+    <>
+      {filters.onlyRules.map((r) => (
+        <div key={r.column} className={styles.sub}>
+          Chỉ gửi khi {r.column} là: {r.values.join(", ")}
+        </div>
+      ))}
+      {filters.valueMaps.length > 0 && (
+        <div className={styles.sub}>
+          Đổi nội dung: {filters.valueMaps.map((m) => `${m.column} "${m.from}" → "${m.to}"`).join(", ")}
+        </div>
+      )}
+      {filters.skipRules.map((r) => (
+        <div key={r.column} className={styles.sub}>
+          Bỏ qua khi {r.column} là: {r.values.join(", ")}
+        </div>
+      ))}
+    </>
+  );
+}
+
 type BotCardProps = {
   bot: PublicBot;
   busy: boolean;
@@ -249,21 +272,7 @@ function BotCard({ bot, busy, onToggle, onEdit, onRun, onSkip, onDelete }: BotCa
                   ` · Lần kế tiếp ${fmt(nextPeriodAt(s.periodMin, s.lastPeriodAt))}`}
                 {bot.enabled && ` · Đã xử lý đến ${s.cursorColumn} = ${s.lastCursor ?? "-"}`}
               </div>
-              {s.onlyRules.map((r) => (
-                <div key={r.column} className={styles.sub}>
-                  Chỉ gửi khi {r.column} là: {r.values.join(", ")}
-                </div>
-              ))}
-              {s.valueMaps.length > 0 && (
-                <div className={styles.sub}>
-                  Đổi nội dung: {s.valueMaps.map((m) => `${m.column} "${m.from}" → "${m.to}"`).join(", ")}
-                </div>
-              )}
-              {s.skipRules.map((r) => (
-                <div key={r.column} className={styles.sub}>
-                  Bỏ qua khi {r.column} là: {r.values.join(", ")}
-                </div>
-              ))}
+              <FilterSummary filters={s} />
             </div>
           ))}
 
@@ -273,6 +282,7 @@ function BotCard({ bot, busy, onToggle, onEdit, onRun, onSkip, onDelete }: BotCa
               <div className={styles.sub}>
                 {kindsText(r.kinds)} · {getDbName(r.dbKey)} · {r.tableName} · {r.sections.length} bảng thống kê
               </div>
+              <FilterSummary filters={r} />
               {bot.enabled && isSendTime(r.sendTime) && r.kinds.length > 0 && (
                 <div className={styles.sub}>
                   Lần kế tiếp {fmt(Math.min(...r.kinds.map((k) => nextDueAt(k, r, Date.now()))))}

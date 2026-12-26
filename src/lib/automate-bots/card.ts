@@ -1,5 +1,5 @@
 import { buildHtml } from "./html";
-import { valueMapKey, type BotSource, type CardStyle } from "./shared";
+import { valueMapper, type BotSource, type CardStyle } from "./shared";
 import type { SourceRow } from "./source";
 
 /**
@@ -143,14 +143,10 @@ function buildList(headers: string[], data: string[][]): FactSet[] {
 
 /** Tên cột hiển thị + nội dung từng ô dạng chữ, đã đổi theo valueMaps */
 function toCells({ source, rows }: CardSection) {
-  const maps = new Map(source.valueMaps.map((m) => [valueMapKey(m.column, m.from), m.to]));
-  const cell = (column: string, value: unknown) => {
-    const text = formatValue(value);
-    return maps.get(valueMapKey(column, text)) ?? text;
-  };
+  const mapped = valueMapper(source.valueMaps);
   return {
     headers: source.columns.map((c) => source.columnLabels[c] ?? c),
-    data: rows.map((r) => source.columns.map((c) => cell(c, r.values[c]))),
+    data: rows.map((r) => source.columns.map((c) => mapped(c, formatValue(r.values[c])))),
   };
 }
 

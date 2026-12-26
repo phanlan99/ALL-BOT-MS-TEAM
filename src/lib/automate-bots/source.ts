@@ -1,6 +1,6 @@
 import type { RowDataPacket } from "mysql2/promise";
 import { getPool, type DbKey } from "../db-pool";
-import { BOT_LIMITS, isCursorType, isDateType, valueMapKey, type BotSource } from "./shared";
+import { BOT_LIMITS, isCursorType, isDateType, valueMapKey, type BotSource, type RowFilters } from "./shared";
 
 /** Đọc dữ liệu từ bảng nguồn mà bot theo dõi. Chỉ SELECT, không ghi vào bảng nguồn. */
 
@@ -24,15 +24,13 @@ export async function loadColumnTypes(dbKey: DbKey, tableName: string): Promise<
   return new Map(rows.map((r) => [String(r.name), String(r.type)]));
 }
 
-/** Kiểm tra bảng/cột có thật trong database. Ném lỗi nếu không hợp lệ. */
-export async function validateSource(source: BotSource) {
-  if (!source.tableName) throw new Error("Chưa chọn bảng.");
-  if (source.columns.length === 0) throw new Error("Phải chọn ít nhất 1 cột để gửi.");
-  if (source.columns.length > BOT_LIMITS.columns) throw new Error(`Chỉ gửi được tối đa ${BOT_LIMITS.columns} cột.`);
-  if (!source.cursorColumn) throw new Error("Chưa chọn cột nhận biết dữ liệu mới.");
+/** Các cột dùng trong điều kiện, có thể không nằm trong các cột gửi đi */
+export const filterColumns = ({ onlyRules, skipRules }: RowFilters) => [...onlyRules, ...skipRules].map((r) => r.column);
 
-  const rules = [...source.onlyRules, ...source.skipRules];
-  if (Math.max(source.onlyRules.length, source.skipRules.length) > BOT_LIMITS.rules) {
+/** Kiểm tra giới hạn của điều kiện lọc và nội dung cần đổi. Ném lỗi nếu không hợp lệ. */
+export function validateFilters({ onlyRules, skipRules, valueMaps }: RowFilters) {
+  const rules = [...onlyRules, ...skipRules];
+  if (Math.max(onlyRules.length, skipRules.length) > BOT_LIMITS.rules) {
     throw new Error(`Mỗi bảng có tối đa ${BOT_LIMITS.rules} điều kiện mỗi loại.`);
   }
   for (const { column, values } of rules) {
@@ -44,11 +42,11 @@ export async function validateSource(source: BotSource) {
     }
   }
 
-  if (source.valueMaps.length > BOT_LIMITS.valueMaps) {
+  if (valueMaps.length > BOT_LIMITS.valueMaps) {
     throw new Error(`Mỗi bảng đổi nội dung tối đa ${BOT_LIMITS.valueMaps} giá trị.`);
   }
   const mapped = new Set<string>();
-  for (const { column, from, to } of source.valueMaps) {
+  for (const { column, from, to } of valueMaps) {
     if (Math.max(from.length, to.length) > BOT_LIMITS.ruleValue) {
       throw new Error(`Nội dung cần đổi của cột "${column}" dài tối đa ${BOT_LIMITS.ruleValue} ký tự.`);
     }
@@ -56,11 +54,21 @@ export async function validateSource(source: BotSource) {
     if (mapped.has(key)) throw new Error(`Cột "${column}": giá trị "${from}" được đổi 2 lần, hãy xóa bớt 1 dòng.`);
     mapped.add(key);
   }
+}
+
+/** Kiểm tra bảng/cột có thật trong database. Ném lỗi nếu không hợp lệ. */
+export async function validateSource(source: BotSource) {
+  if (!source.tableName) throw new Error("Chưa chọn bảng.");
+  if (source.columns.length === 0) throw new Error("Phải chọn ít nhất 1 cột để gửi.");
+  if (source.columns.length > BOT_LIMITS.columns) throw new Error(`Chỉ gửi được tối đa ${BOT_LIMITS.columns} cột.`);
+  if (!source.cursorColumn) throw new Error("Chưa chọn cột nhận biết dữ liệu mới.");
+
+  validateFilters(source);
 
   const types = await loadColumnTypes(source.dbKey, source.tableName);
   if (types.size === 0) throw new Error(`Không tìm thấy bảng "${source.tableName}".`);
 
-  const used = new Set([...source.columns, source.cursorColumn, ...rules.map((r) => r.column)]);
+  const used = new Set([...source.columns, source.cursorColumn, ...filterColumns(source)]);
   const missing = [...used].filter((c) => !types.has(c));
   if (missing.length) throw new Error(`Bảng "${source.tableName}" không có cột: ${missing.join(", ")}.`);
   if (!isCursorType(types.get(source.cursorColumn)!)) {
@@ -89,7 +97,7 @@ function selectList(source: BotSource) {
  * Điều kiện SQL chỉ giữ các dòng cần gửi, nối sau WHERE. So sánh dạng chữ để dùng được cho mọi kiểu cột.
  * Ô NULL không khớp giá trị nào: bị loại bởi onlyRules, không bị loại bởi skipRules.
  */
-function rowFilter({ onlyRules, skipRules }: BotSource) {
+export function rowFilter({ onlyRules, skipRules }: RowFilters) {
   const text = (column: string) => `TRIM(CAST(${quoteId(column)} AS CHAR))`;
   return {
     sql: [

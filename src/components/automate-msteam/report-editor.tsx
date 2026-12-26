@@ -15,6 +15,7 @@ import {
 import type { DbKey, DbTable } from "@/lib/db";
 import styles from "../cau-hinh/teams-bot-config.module.css";
 import own from "./automate-bots.module.css";
+import FilterFields, { emptyFilters, missingInFilters } from "./filter-fields";
 import ReportSectionEditor, { emptySection } from "./report-section-editor";
 import TablePicker, { type SchemaState } from "./table-picker";
 
@@ -34,6 +35,7 @@ export const emptyReport = (dbKey: DbKey | null): ReportDraft => ({
   weekday: 1,
   monthDay: 1,
   sections: [emptySection()],
+  ...emptyFilters(),
 });
 
 /** Các mục còn thiếu, rỗng = đã đủ */
@@ -46,6 +48,7 @@ export function missingInReport(r: ReportDraft): string[] {
     !isSendTime(r.sendTime) && "giờ gửi",
     r.sections.some((s) => s.columns.length === 0) && "cột cần thống kê",
     r.sections.some((s) => s.cases.some((c) => !c.some((v) => v.trim()))) && "giá trị của trường hợp",
+    ...missingInFilters(r),
   ].filter((x) => x !== false);
 }
 
@@ -76,6 +79,7 @@ export default function ReportEditor({ index, report, defaultOpen, schema, onCha
       timeColumn: next?.columns.find((c) => isTimeType(c.type))?.name ?? "",
       // Giữ tiêu đề, bỏ các cột của bảng cũ
       sections: sections.map((s) => ({ ...emptySection(), title: s.title })),
+      ...emptyFilters(),
     });
   }
 
@@ -253,6 +257,14 @@ export default function ReportEditor({ index, report, defaultOpen, schema, onCha
                   ＋ Thêm bảng thống kê
                 </button>
               )}
+
+              <FilterFields
+                value={report}
+                columns={table.columns.map((c) => c.name)}
+                shownColumns={[...new Set(sections.flatMap((s) => s.columns))]}
+                verb="tính"
+                onChange={onChange}
+              />
             </>
           )}
         </div>

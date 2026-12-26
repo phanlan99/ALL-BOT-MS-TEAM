@@ -7,20 +7,18 @@ import {
   isCursorType,
   isDateType,
   isValidPeriod,
-  type RowRule,
-  type ValueMap,
+  type RowFilters,
 } from "@/lib/automate-bots/shared";
 import { getDbName } from "@/lib/databases";
 import type { DbKey, DbTable } from "@/lib/db";
 import styles from "../cau-hinh/teams-bot-config.module.css";
 import own from "./automate-bots.module.css";
+import FilterFields, { emptyFilters, missingInFilters } from "./filter-fields";
 import PeriodField from "./period-field";
-import RowRules from "./row-rules";
 import TablePicker, { FILTER_FROM, type SchemaState } from "./table-picker";
-import ValueMaps from "./value-maps";
 
 /** 1 bảng đang nhập trên form */
-export type SourceDraft = {
+export type SourceDraft = RowFilters & {
   /** Khóa tạm cho React, không gửi lên server */
   key: number;
   /** id đã lưu; undefined = bảng mới thêm */
@@ -34,15 +32,7 @@ export type SourceDraft = {
   cursorColumn: string;
   /** 0 = gửi ngay; > 0 = gửi mỗi N phút; NaN = chu kỳ đang nhập chưa hợp lệ */
   periodMin: number;
-  /** Chỉ gửi dòng khớp tất cả điều kiện; rỗng = gửi mọi dòng */
-  onlyRules: RowRule[];
-  /** Dòng khớp bất kỳ điều kiện nào thì không gửi */
-  skipRules: RowRule[];
-  /** Đổi nội dung hiển thị trên Teams */
-  valueMaps: ValueMap[];
 };
-
-const isIncomplete = (r: RowRule) => !r.column || r.values.length === 0;
 
 /** Các mục còn thiếu, rỗng = đã đủ */
 export function missingInSource(s: SourceDraft): string[] {
@@ -52,9 +42,7 @@ export function missingInSource(s: SourceDraft): string[] {
     s.columns.length === 0 && "cột cần gửi",
     !s.cursorColumn && "cột nhận biết dữ liệu mới",
     s.periodMin !== 0 && !isValidPeriod(s.periodMin) && "chu kỳ gửi",
-    s.onlyRules.some(isIncomplete) && "cột hoặc giá trị của điều kiện gửi",
-    s.skipRules.some(isIncomplete) && "cột hoặc giá trị của điều kiện bỏ qua",
-    s.valueMaps.some((m) => !m.column || !m.from.trim() || !m.to.trim()) && "cột hoặc giá trị của nội dung cần đổi",
+    ...missingInFilters(s),
   ].filter((x) => x !== false);
 }
 
@@ -107,9 +95,7 @@ export default function SourceEditor(props: Props) {
       columns: [],
       columnLabels: {},
       cursorColumn: "",
-      onlyRules: [],
-      skipRules: [],
-      valueMaps: [],
+      ...emptyFilters(),
     });
   }
 
@@ -120,9 +106,7 @@ export default function SourceEditor(props: Props) {
       columns: [],
       columnLabels: {},
       cursorColumn: nextTable ? guessCursor(nextTable) : "",
-      onlyRules: [],
-      skipRules: [],
-      valueMaps: [],
+      ...emptyFilters(),
     });
   }
 
@@ -262,29 +246,13 @@ export default function SourceEditor(props: Props) {
 
               <PeriodField value={periodMin} onChange={(min) => onChange({ periodMin: min })} />
 
-              <RowRules
-                label="Chỉ gửi khi (bỏ trống = gửi tất cả)"
-                addText="＋ Thêm điều kiện gửi"
-                example="VD: UpdateLine10"
-                hint={
-                  source.onlyRules.length > 1
-                    ? "Dòng phải khớp TẤT CẢ các điều kiện trên mới được gửi."
-                    : "Chỉ dòng trùng một trong các giá trị mới được gửi."
-                }
+              <FilterFields
+                value={source}
                 columns={table.columns.map((c) => c.name)}
-                rules={source.onlyRules}
-                onChange={(onlyRules) => onChange({ onlyRules })}
+                shownColumns={columns}
+                verb="gửi"
+                onChange={onChange}
               />
-              <RowRules
-                label="Bỏ qua, không gửi (không bắt buộc)"
-                addText="＋ Thêm điều kiện bỏ qua"
-                example="VD: 23006"
-                hint="Dòng trùng một trong các giá trị sẽ không được gửi, kể cả khi khớp điều kiện gửi."
-                columns={table.columns.map((c) => c.name)}
-                rules={source.skipRules}
-                onChange={(skipRules) => onChange({ skipRules })}
-              />
-              <ValueMaps columns={columns} maps={source.valueMaps} onChange={(valueMaps) => onChange({ valueMaps })} />
 
               {!cursorIsAuto && cursorField}
 

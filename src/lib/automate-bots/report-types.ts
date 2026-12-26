@@ -1,5 +1,5 @@
 import type { DbKey } from "../db-pool";
-import { toColumnLabels } from "./shared";
+import { toColumnLabels, toRowRules, toValueMaps, type RowFilters } from "./shared";
 
 /** Báo cáo ngày / tuần / tháng: kiểu dữ liệu và cách tính lịch, dùng chung cho server và giao diện. */
 
@@ -39,7 +39,8 @@ export type ReportSection = {
   cases: string[][];
 };
 
-export type Report = {
+/** onlyRules, skipRules lọc dòng trước khi đếm; valueMaps đổi chữ trong mọi bảng thống kê */
+export type Report = RowFilters & {
   /** Không đổi khi sửa, dùng để nhớ lần gửi gần nhất */
   id: string;
   title: string;
@@ -71,6 +72,18 @@ export function toReports(value: unknown): Report[] {
   return list(value).map((item, i) => {
     const v = (item ?? {}) as Record<string, unknown>;
     const kinds = list(v.kinds);
+    const sections = list(v.sections).map((sectionItem) => {
+      const s = (sectionItem ?? {}) as Record<string, unknown>;
+      const columns = [...new Set(list(s.columns).map(String))];
+      return {
+        title: text(s.title),
+        columns,
+        columnLabels: toColumnLabels(s.columnLabels, columns),
+        cases: list(s.cases)
+          .map((c) => columns.map((_, k) => text(list(c)[k]).normalize("NFC")))
+          .filter((c) => c.some(Boolean)),
+      };
+    });
     return {
       id: text(v.id) || `r${i}`,
       title: text(v.title),
@@ -82,18 +95,10 @@ export function toReports(value: unknown): Report[] {
       sendTime: text(v.sendTime),
       weekday: int(v.weekday, 1, 7),
       monthDay: int(v.monthDay, 1, 31),
-      sections: list(v.sections).map((sectionItem) => {
-        const s = (sectionItem ?? {}) as Record<string, unknown>;
-        const columns = [...new Set(list(s.columns).map(String))];
-        return {
-          title: text(s.title),
-          columns,
-          columnLabels: toColumnLabels(s.columnLabels, columns),
-          cases: list(s.cases)
-            .map((c) => columns.map((_, k) => text(list(c)[k]).normalize("NFC")))
-            .filter((c) => c.some(Boolean)),
-        };
-      }),
+      sections,
+      onlyRules: toRowRules(v.onlyRules),
+      skipRules: toRowRules(v.skipRules),
+      valueMaps: toValueMaps(v.valueMaps, sections.flatMap((s) => s.columns)),
     };
   });
 }
