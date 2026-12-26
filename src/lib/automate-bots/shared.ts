@@ -35,23 +35,32 @@ export function isDateType(columnType: string) {
 
 /* ---------- Gửi theo chu kỳ ---------- */
 
-/** Các chu kỳ cho chọn trên giao diện (phút) */
+/** Các chu kỳ có sẵn trên giao diện (phút); người dùng cũng có thể tự nhập */
 export const PERIOD_OPTIONS = [5, 10, 15, 20, 30, 45, 60, 90, 120, 240, 480, 720, 1440];
+export const DEFAULT_PERIOD_MIN = 30;
 export const MAX_PERIOD_MIN = 1440;
+
+/** Chu kỳ gửi hợp lệ: số phút nguyên, từ 1 phút đến 1 ngày */
+export const isValidPeriod = (min: number) => Number.isInteger(min) && min >= 1 && min <= MAX_PERIOD_MIN;
 
 export const formatPeriod = (min: number) => (min % 60 === 0 ? `${min / 60} giờ` : `${min} phút`);
 
 const MINUTE_MS = 60_000;
 /** Giờ Việt Nam (UTC+7), để chu kỳ tính từ 0 giờ theo giờ địa phương */
 const TIMEZONE_MS = 7 * 60 * MINUTE_MS;
+const DAY_MS = 24 * 60 * MINUTE_MS;
 
 /**
  * Giờ gửi kế tiếp sau thời điểm `after`, canh theo đồng hồ (30 phút → :00 và :30).
+ * Mỗi ngày tính lại từ 0:00, nên chu kỳ không chia hết 24 giờ (VD 50 phút) vẫn có giờ gửi giống nhau mọi ngày.
  * Nhờ vậy các bảng cùng chu kỳ luôn đến giờ cùng lúc và gộp được vào 1 tin.
  */
 export function nextPeriodAt(periodMin: number, after: number): number {
   const period = periodMin * MINUTE_MS;
-  return (Math.floor((after + TIMEZONE_MS) / period) + 1) * period - TIMEZONE_MS;
+  const local = after + TIMEZONE_MS;
+  const dayStart = Math.floor(local / DAY_MS) * DAY_MS;
+  const next = (Math.floor((local - dayStart) / period) + 1) * period;
+  return dayStart + Math.min(next, DAY_MS) - TIMEZONE_MS;
 }
 
 /* ---------- Thiết kế card ---------- */

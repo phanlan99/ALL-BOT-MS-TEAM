@@ -124,6 +124,17 @@
   cursor: default;
 }
 
+/* ---------- Chu kỳ tự nhập ---------- */
+.period {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.period > input,
+.period > select {
+  width: 110px;
+}
+
 /* ---------- Điều kiện gửi / bỏ qua ---------- */
 .rule {
   display: flex;

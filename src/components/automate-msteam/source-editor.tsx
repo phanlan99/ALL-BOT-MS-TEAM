@@ -6,13 +6,14 @@ import {
   formatPeriod,
   isCursorType,
   isDateType,
-  PERIOD_OPTIONS,
+  isValidPeriod,
   type RowRule,
 } from "@/lib/automate-bots/shared";
 import { DATABASES, getDbName } from "@/lib/databases";
 import type { DbKey, DbTable } from "@/lib/db";
 import styles from "../cau-hinh/teams-bot-config.module.css";
 import own from "./automate-bots.module.css";
+import PeriodField from "./period-field";
 import RowRules from "./row-rules";
 
 /** 1 bảng đang nhập trên form */
@@ -28,7 +29,7 @@ export type SourceDraft = {
   /** Tên hiển thị theo tên cột */
   columnLabels: Record<string, string>;
   cursorColumn: string;
-  /** 0 = gửi ngay; > 0 = gửi mỗi N phút */
+  /** 0 = gửi ngay; > 0 = gửi mỗi N phút; NaN = chu kỳ đang nhập chưa hợp lệ */
   periodMin: number;
   /** Chỉ gửi dòng khớp tất cả điều kiện; rỗng = gửi mọi dòng */
   onlyRules: RowRule[];
@@ -48,6 +49,7 @@ export function missingInSource(s: SourceDraft): string[] {
     !s.tableName && "bảng",
     s.columns.length === 0 && "cột cần gửi",
     !s.cursorColumn && "cột nhận biết dữ liệu mới",
+    s.periodMin !== 0 && !isValidPeriod(s.periodMin) && "chu kỳ gửi",
     s.onlyRules.some(isIncomplete) && "cột hoặc giá trị của điều kiện gửi",
     s.skipRules.some(isIncomplete) && "cột hoặc giá trị của điều kiện bỏ qua",
   ].filter((x) => x !== false);
@@ -98,12 +100,6 @@ export default function SourceEditor(props: Props) {
   );
   const columnKeyword = columnSearch.trim().toLowerCase();
   const visibleColumns = (table?.columns ?? []).filter((c) => c.name.toLowerCase().includes(columnKeyword));
-
-  // Giữ chu kỳ đã lưu dù không còn trong danh sách chọn
-  const periodOptions =
-    periodMin === 0 || PERIOD_OPTIONS.includes(periodMin)
-      ? PERIOD_OPTIONS
-      : [...PERIOD_OPTIONS, periodMin].sort((a, b) => a - b);
 
   // Đã tự chọn được cột ID thì đưa vào "Tùy chọn thêm"; còn lại phải để người dùng thấy và chọn
   const guessed = table && table.columns.find((c) => c.name === guessCursor(table));
@@ -316,29 +312,7 @@ export default function SourceEditor(props: Props) {
                 )}
               </div>
 
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor={`${uid}-period`}>
-                  Khi nào gửi?
-                </label>
-                <select
-                  id={`${uid}-period`}
-                  className={styles.input}
-                  value={periodMin}
-                  onChange={(e) => onChange({ periodMin: Number(e.target.value) })}
-                >
-                  <option value={0}>Ngay khi có dữ liệu mới</option>
-                  {periodOptions.map((min) => (
-                    <option key={min} value={min}>
-                      Mỗi {formatPeriod(min)}
-                    </option>
-                  ))}
-                </select>
-                {periodMin > 0 && (
-                  <div className={styles.sub} style={{ marginTop: 0 }}>
-                    Gửi gộp dữ liệu mới, canh theo đồng hồ (VD mỗi 30 phút: 8:00, 8:30...). Không có dữ liệu mới thì không gửi.
-                  </div>
-                )}
-              </div>
+              <PeriodField value={periodMin} onChange={(min) => onChange({ periodMin: min })} />
 
               <RowRules
                 label="Chỉ gửi khi (bỏ trống = gửi tất cả)"
